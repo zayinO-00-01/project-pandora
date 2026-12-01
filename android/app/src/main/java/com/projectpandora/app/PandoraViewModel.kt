@@ -14,7 +14,7 @@ data class AppState(
     val labelError: String? = null, val labels: List<WorkLabel> = emptyList(),val taskReviewRecords: List<TaskReview> = emptyList(),val taskReviewRecordsReady: Boolean = false,val workspaceError: String? = null,
     val directory: List<DirectoryContact> = emptyList(), val directoryLoading: Boolean = false, val directoryError: String? = null,
     val contentLabels: List<ContentLabels> = emptyList(), val contentLabelError: String? = null,
-    val taskLabelFilter: WorkLabel? = null,
+    val taskLabelFilter: WorkLabel? = null, val workspaceReturnScreen: String = "day",
     val myProfile: MyProfile? = null,
     val session: Session? = null, val server: String = "", val username: String = "staff",
     val developmentPreview: Boolean = false,
@@ -383,7 +383,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         workspaceAction({result=api(it).deleteKeyword(it,taskId,id).message},"") {mutable.update {it.copy(notice=result)}}
     }
     fun saveLabel(id: Long?,name: String,color: String)=workspaceAction({api(it).saveLabel(it,id,name,color);Unit},"标签已保存")
-    fun archiveLabel(id: Long)=workspaceAction({api(it).archiveLabel(it,id);Unit},"标签已停用，历史记录保留原标签")
+    fun archiveLabel(id: Long)=workspaceAction({api(it).archiveLabel(it,id);Unit},"标签已删除，关联标签已清除")
     fun readNotification(message: AppNotification)=confirmNotificationsRead(setOf(message.id),false)
 
     fun moveTaskDate(task: DispatchTask, dueAt: String, supplementalStart: String? = null) {
@@ -469,16 +469,17 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         if(tab in setOf("reviews","messages"))mutable.update {it.copy(inboxTab=tab)}
     }
     fun screen(destination: String) = navigate(destination)
+    fun backFromWorkspace() = navigate(state.value.workspaceReturnScreen)
     fun openTaskLabel(label: WorkLabel) = navigate("tasks",label)
     fun clearTaskLabelFilter() {mutable.update {it.copy(taskLabelFilter=null)}}
     private fun navigate(destination: String,taskLabel: WorkLabel?=null) {
         val name=when(destination) {"functions"->"day";"notifications"->"inbox";else->destination}
         if(state.value.saving || state.value.editor!=null)return
         taskSelectionGeneration++;taskDetailJob?.cancel();taskNoteJob?.cancel()
-        mutable.update {it.copy(screen=name,taskLabelFilter=taskLabel,inboxTab=if(destination=="notifications")"messages" else it.inboxTab,selectedTaskId=null,selectedTaskDetail=null,taskDetailLoading=false,taskDetailError=null,taskNote=TaskNoteState(),dispatchOpen=false,notice=null,viewRequestsOpen=false,selectedViewRequestId=null)}
-        if(name=="directory")loadDirectory()
+        mutable.update {it.copy(screen=name,selectedDate=if(name!=it.screen)today().toString() else it.selectedDate,workspaceReturnScreen=workspaceReturnScreen(it.screen,name,it.workspaceReturnScreen),taskLabelFilter=taskLabel,inboxTab=if(destination=="notifications")"messages" else it.inboxTab,selectedTaskId=null,selectedTaskDetail=null,taskDetailLoading=false,taskDetailError=null,taskNote=TaskNoteState(),dispatchOpen=false,notice=null,viewRequestsOpen=false,selectedViewRequestId=null)}
+        if(name in listOf("directory","archive"))loadDirectory()
         if(name=="organization")loadOrganization()
-        if(name=="profile")loadProfile()
+        if(name in listOf("profile","archive"))loadProfile()
         if(name=="labels")loadWorkspaceExtras()
         if(name in listOf("home","tasks","day","profile","inbox"))refresh()
     }
@@ -546,6 +547,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
     fun loadDispatchMembers() {
         val me=state.value.session ?: return
         if(state.value.saving || state.value.developmentPreview || !AppRoles.canCreateTask(me.role))return
+        loadDirectory()
         dispatchJob?.cancel()
         val gen=generation
         mutable.update {it.copy(dispatchLoading=true,dispatchError=null,dispatchMembers=emptyList())}
@@ -1141,4 +1143,11 @@ internal fun canRescheduleTask(state: AppState,task: DispatchTask): Boolean {
     val user=state.session ?: return false
     return !state.saving && taskDate(task)!=null && taskCanReportProgress(task,state.taskReviewRecords) &&
         (state.developmentPreview || user.role=="FOUNDER" || task.createdBy==user.userId || task.isResponsible(user.userId))
+}
+
+internal fun workspaceReturnScreen(current: String,destination: String,previous: String): String {
+    val origins=setOf("home","logs","profile","day")
+    return if(destination !in setOf("inbox","organization"))"day"
+        else if(current in origins)current
+        else if(current in setOf("inbox","organization") && previous in origins)previous else "day"
 }

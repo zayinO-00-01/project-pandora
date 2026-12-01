@@ -53,6 +53,9 @@ object TaskValidation {
 class ApiClient(address: String) {
     val server=ServerAddress.normalize(address)
     private val json=GsonBuilder().serializeNulls().create()
+    fun businessRecords(session: Session): List<BusinessRecord> = request("/business","GET",null,session,object:TypeToken<List<BusinessRecord>>(){}.type)
+    fun createBusinessRecord(session: Session,input: BusinessRecordInput): BusinessRecord = request("/business","POST",input,session,BusinessRecord::class.java)
+    fun confirmBusinessRecord(session: Session,record: BusinessRecord): BusinessRecord = request("/business/${record.id}/confirm","POST",mapOf("baseRevision" to record.revision),session,BusinessRecord::class.java)
     fun todos(session: Session): List<DailyTodo> = request("/personal-todos","GET",null,session,object:TypeToken<List<DailyTodo>>(){}.type)
     fun saveTodo(session: Session,todo: DailyTodo,creating: Boolean,original: DailyTodo?=null): DailyTodo {
         val body=mutableMapOf<String,Any?>("title" to todo.title,"date" to todo.date,"completed" to todo.completed,

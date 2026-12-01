@@ -13,12 +13,13 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/logs")
 public class WorkLogController {
+    private final com.projectpandora.api.user.OrganizationGuard guard;
     private final WorkLogRepository logs;
     private final com.projectpandora.api.label.ContentLabelStore contentLabels;
     private final com.projectpandora.api.user.UserRepository users;
     private final AccessService access;
     private final com.projectpandora.api.label.LabelService labels;
-    public WorkLogController(WorkLogRepository logs,AccessService access,com.projectpandora.api.label.LabelService labels,com.projectpandora.api.user.UserRepository users,com.projectpandora.api.label.ContentLabelStore contentLabels) {this.contentLabels=contentLabels;this.logs=logs;this.access=access;this.labels=labels;this.users=users;}
+    public WorkLogController(WorkLogRepository logs,AccessService access,com.projectpandora.api.label.LabelService labels,com.projectpandora.api.user.UserRepository users,com.projectpandora.api.label.ContentLabelStore contentLabels,com.projectpandora.api.user.OrganizationGuard guard) {this.guard=guard;this.contentLabels=contentLabels;this.logs=logs;this.access=access;this.labels=labels;this.users=users;}
     @GetMapping("/integrity")
     public IntegrityResponse integrity() {
         return new IntegrityResponse(true, "完整性校验通过: user="+access.assertBusiness().getUsername(),false);
@@ -35,6 +36,7 @@ public class WorkLogController {
     @PostMapping
     @Transactional
     public ResponseEntity<WorkLogResponse> create(@Valid @RequestBody CreateLogRequest r) {
+        guard.lock();
         assertCreatable(r.logDate());
         var end=r.endDate()==null ? r.logDate() : r.endDate();
         if(!end.equals(r.logDate()))throw new ApiException(400,"日报只能选择一天，暂不支持连续多日记录");
@@ -51,6 +53,7 @@ public class WorkLogController {
     @PutMapping("/{id}")
     @Transactional
     public WorkLogResponse update(@PathVariable Long id, @Valid @RequestBody CreateLogRequest r) {
+        guard.lock();
         var e=authorLog(id);
         assertModifiable(e);
         if(r.baseRevision()!=null && r.baseRevision()!=e.getRevision())
@@ -69,6 +72,7 @@ public class WorkLogController {
     @PostMapping("/{id}/submit")
     @Transactional
     public WorkLogResponse submit(@PathVariable Long id) {
+        guard.lock();
         var e=authorLog(id); assertModifiable(e); e.setStatus("submitted");
         return WorkLogResponse.from(logs.saveAndFlush(e));
     }
