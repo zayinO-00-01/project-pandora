@@ -42,7 +42,7 @@ import com.projectpandora.app.data.*
                 val contact=state.directory.firstOrNull {it.id==profile.id}
                 ArchiveField("所属部门",if(profile.role=="FOUNDER")"不隶属部门" else contact?.departmentName)
                 ArchiveField("入职日期",profile.hireDate)
-                ArchiveField("直属上级",profile.managerName ?: if(profile.role=="FOUNDER")"无直属上级" else null)
+                if(profile.role!="FOUNDER")ArchiveField("直属上级",profile.managerName ?: if(profile.role=="FOUNDER")"无直属上级" else null)
                 HorizontalDivider()
                 Text("基本资料与联系方式",style=MaterialTheme.typography.titleMedium)
                 ArchiveField("出生日期",profile.birthDate)

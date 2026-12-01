@@ -106,8 +106,8 @@ import java.time.LocalDate
                 ContactInfo("账号",selected.username)
                 ContactInfo("职位",AppRoles.label(selected.role))
                 if(selected.role!="FOUNDER")ContactInfo("所属部门",selected.departmentName ?: "未分配部门")
-                ContactInfo("直属上级",directoryManagerLabel(selected,me.userId))
-                val manager=selected.managerId?.let(contactsById::get)
+                if(selected.role!="FOUNDER")ContactInfo("直属上级",directoryManagerLabel(selected,me.userId))
+                val manager=selected.managerId?.takeIf {selected.role!="FOUNDER"}?.let(contactsById::get)
                 if(manager!=null)ControlTextButton(onClick={selectedId=manager.id}) {Text("查看上级联系人")}
                 ContactInfo("工作联系电话",selected.phone)
             }}}
@@ -170,7 +170,7 @@ import java.time.LocalDate
                                 Text(person.displayName ?: person.username,style=MaterialTheme.typography.titleSmall)
                                 Text(AppRoles.label(person.role),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 val managerLabel=directoryManagerLabel(person,me.userId)
-                                Text("直属上级：$managerLabel",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                if(person.role!="FOUNDER")Text("直属上级：$managerLabel",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(if(person.id.toString() in stars)"★  ›" else "›",color=MaterialTheme.colorScheme.secondary)
                         }

@@ -8,8 +8,9 @@ test('manager choices follow business hierarchy and exclude disabled accounts an
     { id: 3, role: 'DEPT_HEAD' }, { id: 4, role: 'TEAM_LEAD' },
     { id: 5, role: 'STAFF' }, { id: 6, role: 'FOUNDER', disabled: true },
   ];
-  assert.deepEqual(eligibleManagers(users, 'TEAM_LEAD', 4).map(u => u.id), [2, 3]);
+  assert.deepEqual(eligibleManagers(users, 'TEAM_LEAD', 4).map(u => u.id), [3]);
   assert.deepEqual(eligibleManagers(users, 'STAFF', 5).map(u => u.id), [2, 3, 4]);
+  assert.deepEqual(eligibleManagers(users, 'DEPT_HEAD', 3).map(u => u.id), [2]);
   assert.deepEqual(eligibleManagers(users, 'FOUNDER', 2), []);
   assert.deepEqual(eligibleManagers(users, 'ADMIN', 1), []);
 });
