@@ -59,7 +59,7 @@ Task labels SHALL be readable by authorized task viewers, including the current 
 - **THEN** the current labels are visible but the reviewer cannot change them
 
 ### Requirement: Dispatch panel
-The business home dispatch panel SHALL show at most10 newest tasks in the same authorized scope, with navigation to tasks.
+The Android home dispatch panel SHALL preview at most two approved tasks assigned to the signed-in member, in task priority order, with navigation to the full list. The dispatch panel API SHALL return at most ten newest approved tasks in the caller's owned-or-created scope.
 #### Scenario: New assignment
 - **WHEN** staff refreshes home after assignment
 - **THEN** the task appears without unrelated assignments

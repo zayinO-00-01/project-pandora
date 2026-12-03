@@ -26,14 +26,11 @@ The organization list SHALL filter its loaded authorized members by display name
 - **WHEN** a founder types a name
 - **THEN** only matching members from the authorized company list remain selectable, without expanding permissions
 
-### Requirement: Focused overview and role-based duties
-The Android bottom tabs SHALL be ordered 首页、公司、日志、我的. Task and organization operations SHALL remain reachable without creating another session or deleting drafts. The company area SHALL provide the task calendar and related company tools.
-#### Scenario: Leader duties
-- **WHEN** a department head opens duties
-- **THEN** task dispatch is the primary content, members are reachable from a smaller section, and name search is inside the member list
-#### Scenario: Staff duties
-- **WHEN** staff opens duties
-- **THEN** their pending tasks are primary, task creation is available, and manager access is secondary
+### Requirement: Focused overview and company workspace
+The Android bottom tabs SHALL be ordered 首页、公司、日志、我的. Task and organization operations SHALL remain reachable in the existing session and SHALL preserve drafts. The company area SHALL open the task calendar and provide separate entries for all tasks and the company directory.
+#### Scenario: Open company tools
+- **WHEN** a business member opens 公司
+- **THEN** the task calendar is the main view, and the task list and searchable contacts are available within the member's existing permissions
 #### Scenario: Overview separation
 - **WHEN** any business role opens overview
 - **THEN** the user can open company tools, logs and profile from the four bottom tabs

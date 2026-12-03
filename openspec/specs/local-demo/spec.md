@@ -11,10 +11,10 @@ Windows startup SHALL build Web/backend, serve one configurable port, report mis
 - **THEN** Web and /api/v1/health are reachable and LAN addresses are printed
 
 ### Requirement: Safe database upgrades
-Fresh databases SHALL run the canonical Flyway migration chain. Supported existing databases SHALL retain their applied migrations and business data; V27 adds shared assignees, V28 adds personal item scheduling and V29 adds department names. Upgrade preparation SHALL use backups and a rehearsal on a copy. Unknown histories SHALL be investigated rather than deleted or broadly repaired.
+Fresh databases SHALL run the canonical Flyway migration chain. Supported databases with canonical history SHALL keep their applied migration records. The local compatibility tool MAY remap only the recognized legacy V3–V5 history under an exclusive lock, after backup and rehearsal on a copy. The conversion SHALL preserve existing business rows. Unknown scripts, checksums or history SHALL stop the upgrade.
 #### Scenario: Concurrent original writes
 - **WHEN** original data changes during rehearsal
-- **THEN** the changed database SHALL be checked again before applying the upgrade to it
+- **THEN** the tool SHALL stop without applying the staged upgrade to the original database
 
 ### Requirement: Demonstration guide
 A short guide SHALL cover ADMIN account configuration, Android logs/dispatch/feedback, upward read approval/revocation, local network setup and explicit manual phone checks.
