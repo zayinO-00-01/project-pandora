@@ -1059,8 +1059,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
     }
     internal fun refreshCalendar() {
         if(state.value.saving || state.value.developmentPreview)return
-        refreshJob?.cancel()
-        mutable.update {it.copy(calendarRevision=it.calendarRevision+1,loading=false,taskLoading=false,personalLoading=false,profileLoading=false)}
+        mutable.update {it.copy(calendarRevision=it.calendarRevision+1)}
     }
     fun refresh() {
         val current=state.value

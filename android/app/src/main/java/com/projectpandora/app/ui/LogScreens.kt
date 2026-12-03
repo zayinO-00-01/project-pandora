@@ -148,7 +148,7 @@ import androidx.compose.ui.semantics.contentDescription
             if(editor.logId==null && editor.date!=today().toString())item {Hint("每天仅一篇，草稿也占用当天名额；创建后 24 小时内可修改，保存后日期固定。")}
             state.workspaceError?.let {item {Hint("标签读取失败：$it",true)}}
             item {OutlinedTextField(value=editor.content,onValueChange={if(it.length<=5000)model.changeEditor(content=it)},readOnly=readOnly,label={Text(if(editorState=="changed")"本机内容" else "工作记录")},placeholder={Text("今天完成了什么？遇到哪些问题？下一步准备做什么？")},enabled=!state.saving,modifier=Modifier.fillMaxWidth().heightIn(min=200.dp),minLines=6,supportingText={Text(modifier=Modifier.inkReadingSurface(),text="${editor.content.length} / 5000")},colors=inkFieldColors())}
-            if(!readOnly)item {key(state.session?.userId,editor.logId,editor.date) {BusinessLogAssociation()}}
+            if(!readOnly && state.developmentPreview)item {key(state.session?.userId,editor.logId,editor.date) {BusinessLogAssociation()}}
             if(!readOnly)state.labelError?.let {item {Hint(it,true,onRetry=model::loadWorkspaceExtras)}}
             if(!readOnly)item {
                 val displayedLabels=editor.labelIds ?: if(editor.labelId!=null)listOfNotNull(editor.labelId.takeIf {it>0})

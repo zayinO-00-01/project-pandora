@@ -91,6 +91,15 @@ class CrmAcceptanceTests {
         long first = crm(owner, "POST", "/services", input, 201).path("service").path("id").asLong();
         assertThat(crm(head, "GET", "/customers/" + customer, null, 200).path("customer").path("phone").asText()).isEqualTo("****0021");
         assertThat(crm(participant, "GET", "/customers/" + customer, null, 200).path("customer").path("phone").asText()).startsWith("****");
+        crm(head, "POST", "/services", service(customer, "VISIT"), 403);
+        crm(participant, "POST", "/services", service(customer, "VISIT"), 403);
+        crm(founder, "POST", "/services", service(customer, "VISIT"), 403);
+        long participantCustomer = crm(participant, "POST", "/customers", company("参与成员的客户", "19900000026"), 201).path("id").asLong();
+        long participantService = crm(participant, "POST", "/services", service(participantCustomer, "VISIT"), 201)
+            .path("service").path("id").asLong();
+        crm(participant, "PUT", "/services/" + participantService, service(customer, "VISIT"), 403);
+        assertThat(crm(participant, "GET", "/customers/" + customer, null, 200)
+            .path("customer").path("canRegisterService").asBoolean()).isFalse();
         crm(outsider, "GET", "/customers/" + customer, null, 404);
         crm(admin, "GET", "/customers/" + customer, null, 403);
         crm(head, "PUT", "/services/" + first, input, 403);
@@ -101,6 +110,10 @@ class CrmAcceptanceTests {
         crm(other, "POST", "/customer-matches", match, 403);
         assertThat(crm(review, "POST", "/customer-matches", match, 200).get(0).path("id").asLong()).isEqualTo(customer);
         crm(review, "PUT", "/customer-matches/" + customer + "/assign", Map.of("userId", other.getId(), "reason", "确认是同一企业"), 204);
+        var linkedCustomer = crm(other, "GET", "/customers/" + customer, null, 200).path("customer");
+        assertThat(linkedCustomer.path("canRegisterService").asBoolean()).isTrue();
+        assertThat(linkedCustomer.path("phone").asText()).isEqualTo("****0021");
+        crm(other, "PUT", "/customers/" + customer, company("青禾演示企业", "19900000021"), 403);
         crm(other, "POST", "/services", service(customer, "SALON"), 201);
         assertThat(crm(head, "GET", "/customers/" + customer, null, 200).path("services").size()).isEqualTo(1);
         assertThat(crm(founder, "GET", "/customers/" + customer, null, 200).path("services").size()).isEqualTo(2);
@@ -127,10 +140,27 @@ class CrmAcceptanceTests {
             "title", "参访跟进", "detail", "整理会后清单", "assigneeId", founder.getId(), "priority", "normal",
             "startAt", Instant.now().toString(), "dueAt", Instant.now().plusSeconds(86400).toString()), 201).path("id").asLong();
         crm(other, "POST", "/services/" + first + "/tasks", Map.of("taskId", task), 404);
-        long own = crm(founder, "POST", "/services", service(customer, "OTHER"), 201).path("service").path("id").asLong();
+        long founderCustomer = crm(founder, "POST", "/customers", company("创始人跟进客户", "19900000027"), 201).path("id").asLong();
+        long own = crm(founder, "POST", "/services", service(founderCustomer, "OTHER"), 201).path("service").path("id").asLong();
         var linked = crm(founder, "POST", "/services/" + own + "/tasks", Map.of("taskId", task), 200);
         assertThat(linked.path("tasks").get(0).path("id").asLong()).isEqualTo(task);
         assertThat(call(founder, "GET", "/tasks/" + task, null, 200).path("status").asText()).isEqualTo("todo");
+    }
+
+    @Test void cancelledServicesKeepHistoryButDoNotGrantFullCustomerAccess() throws Exception {
+        var owner = user("cancel-scope-owner", Role.STAFF, null);
+        var recipient = user("cancel-scope-recipient", Role.STAFF, null);
+        long customer = crm(owner, "POST", "/customers", company("取消服务客户", "19900000028"), 201).path("id").asLong();
+        long sid = crm(owner, "POST", "/services", service(customer, "VISIT"), 201).path("service").path("id").asLong();
+        crm(owner, "POST", "/services/" + sid + "/transfer", Map.of("ownerId", recipient.getId(), "reason", "交接"), 200);
+        crm(recipient, "PUT", "/services/" + sid + "/status", Map.of("status", "CANCELLED"), 200);
+        var customerView = crm(recipient, "GET", "/customers/" + customer, null, 200).path("customer");
+        assertThat(customerView.path("editable").asBoolean()).isFalse();
+        assertThat(customerView.path("canRegisterService").asBoolean()).isFalse();
+        assertThat(customerView.path("phone").asText()).isEqualTo("****0028");
+        crm(recipient, "POST", "/services", service(customer, "VISIT"), 403);
+        assertThat(crm(recipient, "GET", "/services/" + sid, null, 200).path("service").path("status").asText())
+            .isEqualTo("CANCELLED");
     }
 
     @Test void importPreviewReplayRefundAndReversibleCardUse() throws Exception {
@@ -201,6 +231,80 @@ class CrmAcceptanceTests {
         crm(next, "GET", path, null, 200);
     }
 
+    @Test void transferredShowOwnerCanRedeemWithoutSeeingUnrelatedOrders() throws Exception {
+        var admin = user("card-transfer-admin", Role.ADMIN, null);
+        var owner = user("card-transfer-owner", Role.STAFF, null);
+        var recipient = user("card-transfer-recipient", Role.STAFF, null);
+        var participant = user("card-transfer-participant", Role.STAFF, null);
+        grants(admin, owner, "SHOP_IMPORT");
+        grants(admin, recipient, "CARD_CORRECT");
+        var date = LocalDate.now(ZONE);
+        String customerFields = ",,顾客年卡交接,19900000029," + owner.getId();
+        assertThat(upload(owner, "private-shop,card-transfer,private-card,ANNUAL_CARD,PAID,600,," + date
+            + customerFields + "\nprivate-shop,card-transfer,private-order,GENERAL,PAID,100,," + date + customerFields, true)
+            .path("committed").asBoolean()).isTrue();
+        long customer = crm(owner, "GET", "/customers", null, 200).get(0).path("id").asLong();
+        String ordersPath = "/customers/" + customer + "/orders";
+        long annual = 0, general = 0;
+        for (var order : crm(owner, "GET", ordersPath, null, 200)) {
+            if (order.path("product").asText().equals("ANNUAL_CARD")) annual = order.path("id").asLong();
+            if (order.path("product").asText().equals("GENERAL")) general = order.path("id").asLong();
+        }
+        assertThat(annual).isPositive();
+        assertThat(general).isPositive();
+        long earlierShow = complete(owner, customer, "SHOW");
+        crm(owner, "POST", "/orders/" + annual + "/uses", Map.of("serviceId", earlierShow), 200);
+        long sid = crm(owner, "POST", "/services", service(customer, "SHOW", participant.getId()), 201)
+            .path("service").path("id").asLong();
+        crm(owner, "POST", "/services/" + sid + "/transfer", Map.of("ownerId", recipient.getId(), "reason", "观演交接"), 200);
+        assertThat(crm(recipient, "GET", ordersPath, null, 200).isEmpty()).isTrue();
+        crm(recipient, "PUT", "/services/" + sid + "/status", Map.of("status", "COMPLETED"), 200);
+        assertThat(crm(participant, "GET", ordersPath, null, 200).isEmpty()).isTrue();
+        var cards = crm(recipient, "GET", ordersPath, null, 200);
+        assertThat(cards.size()).isEqualTo(1);
+        var card = cards.get(0);
+        assertThat(card.path("id").asLong()).isEqualTo(annual);
+        assertThat(card.path("remaining").asInt()).isEqualTo(5);
+        assertThat(card.path("usable").asBoolean()).isTrue();
+        assertThat(card.path("mayReverse").asBoolean()).isFalse();
+        assertThat(card.path("uses").isEmpty()).isTrue();
+        assertThat(cards.toString()).doesNotContain("private-shop", "private-card", "private-order");
+        crm(recipient, "POST", "/orders/" + general + "/uses", Map.of("serviceId", sid), 404);
+        var used = crm(recipient, "POST", "/orders/" + annual + "/uses", Map.of("serviceId", sid), 200);
+        assertThat(used.path("remaining").asInt()).isEqualTo(4);
+        assertThat(used.path("uses").size()).isEqualTo(1);
+        assertThat(used.path("uses").get(0).path("serviceId").asLong()).isEqualTo(sid);
+        assertThat(used.toString()).doesNotContain("private-shop", "private-card");
+        var listed = crm(recipient, "GET", ordersPath, null, 200).get(0);
+        assertThat(listed.path("uses").get(0).path("serviceId").asLong()).isEqualTo(sid);
+        assertThat(listed.path("usable").asBoolean()).isFalse();
+        crm(recipient, "POST", "/orders/" + annual + "/uses/" + used.path("uses").get(0).path("id").asLong() + "/reverse",
+            Map.of("reason", "无订单权限"), 404);
+    }
+
+    @Test void commerceMatchesOnlyPeopleAndBothCustomerKindsCanKeepASharedPhone() throws Exception {
+        var admin = user("import-phone-admin", Role.ADMIN, null);
+        var operator = user("import-phone-operator", Role.STAFF, null);
+        grants(admin, operator, "SHOP_IMPORT");
+        String phone = "19900000030";
+        long companyId = crm(operator, "POST", "/customers", company("商城手机同号企业", phone), 201).path("id").asLong();
+        assertThat(crm(operator, "POST", "/admin/imports/matches", Map.of("phone", phone), 200).isEmpty()).isTrue();
+        String row = "phone-shop,new-member,phone-order,GENERAL,PAID,100,," + LocalDate.now(ZONE) +
+            ",,商城个人客户," + phone + "," + operator.getId();
+        assertThat(upload(operator, row, true).path("committed").asBoolean()).isTrue();
+        var matches = crm(operator, "POST", "/admin/imports/matches", Map.of("phone", phone), 200);
+        assertThat(matches.size()).isEqualTo(1);
+        assertThat(matches.get(0).path("kind").asText()).isEqualTo("PERSON");
+        assertThat(matches.get(0).path("name").asText()).isEqualTo("商城个人客户");
+        long personId = matches.get(0).path("id").asLong();
+        crm(operator, "PUT", "/customers/" + personId,
+            Map.of("kind", "PERSON", "name", "更新后商城个人客户", "phone", phone), 200);
+        crm(operator, "PUT", "/customers/" + companyId, company("更新后商城手机同号企业", phone), 200);
+        crm(operator, "POST", "/customers",
+            Map.of("kind", "PERSON", "name", "实际重复的个人档案", "phone", phone), 409);
+        crm(operator, "POST", "/customers", company("实际重复的企业档案", phone), 409);
+    }
+
     private Map<String, Object> cashInput(String direction, int amount, LocalDate date, String note) {
         return Map.of("direction", direction, "amountCents", amount, "bookedOn", date, "note", note, "requestId", UUID.randomUUID());
     }
@@ -210,7 +314,9 @@ class CrmAcceptanceTests {
         var founder = user("cash-founder", Role.FOUNDER, null);
         var operator = user("cash-operator", Role.STAFF, founder);
         var finance = user("cash-finance", Role.STAFF, founder);
+        var partner = user("cash-partner", Role.STAFF, founder);
         grants(admin, finance, "FINANCE");
+        grants(admin, partner, "REVENUE_SUMMARY");
         long customer = crm(operator, "POST", "/customers", company("财务演示企业", "19900000023"), 201).path("id").asLong();
         long sid = complete(operator, customer, "VISIT");
         String ledger = "/admin/receivables/" + sid;
@@ -221,6 +327,9 @@ class CrmAcceptanceTests {
         crm(operator, "GET", ledger + "/cash", null, 403);
         crm(founder, "GET", ledger + "/cash", null, 403);
         crm(admin, "GET", "/admin/revenue", null, 403);
+        crm(operator, "GET", "/admin/revenue", null, 403);
+        crm(partner, "GET", ledger + "/cash", null, 403);
+        crm(partner, "GET", "/admin/shop-cash", null, 403);
         var today = LocalDate.now(ZONE);
         var receipt = cashInput("RECEIPT", 300_000, today, "参访已到账");
         crm(finance, "POST", ledger + "/cash", receipt, 204);
@@ -230,11 +339,34 @@ class CrmAcceptanceTests {
         crm(finance, "POST", ledger + "/cash", refund, 204);
         crm(finance, "POST", ledger + "/cash", cashInput("REFUND", 260_000, today, "超过实收"), 409);
         assertThat(crm(finance, "GET", ledger + "/cash", null, 200).size()).isEqualTo(2);
-        var byKind = crm(founder, "GET", "/admin/revenue", null, 200).path("byKind");
+        var founderRevenue = crm(founder, "GET", "/admin/revenue", null, 200);
+        assertThat(crm(partner, "GET", "/admin/revenue", null, 200)).isEqualTo(founderRevenue);
+        var byKind = founderRevenue.path("byKind");
         var visit = new ArrayList<JsonNode>();
         byKind.forEach(row -> { if (row.path("kind").asText().equals("VISIT")) visit.add(row); });
         assertThat(visit).hasSize(1);
         assertThat(visit.get(0).path("receipts").asLong() - visit.get(0).path("refunds").asLong()).isEqualTo(250_000);
+    }
+
+    @Test void cashHistoryLocksServiceCustomerAndKindEvenAfterAFullRefund() throws Exception {
+        var admin = user("cash-scope-admin", Role.ADMIN, null);
+        var owner = user("cash-scope-owner", Role.STAFF, null);
+        grants(admin, owner, "FINANCE", "SERVICE_CORRECT");
+        long customer = crm(owner, "POST", "/customers", company("有流水的客户", "19900000031"), 201).path("id").asLong();
+        long other = crm(owner, "POST", "/customers", company("另一个流水测试客户", "19900000032"), 201).path("id").asLong();
+        long sid = crm(owner, "POST", "/services", service(customer, "OTHER"), 201).path("service").path("id").asLong();
+        String ledger = "/admin/receivables/" + sid;
+        var date = LocalDate.now(ZONE);
+        crm(owner, "PUT", ledger, Map.of("amountCents", 100), 204);
+        crm(owner, "POST", ledger + "/cash", cashInput("RECEIPT", 100, date, "已到账"), 204);
+        crm(owner, "PUT", "/services/" + sid, service(customer, "BANQUET"), 409);
+        crm(owner, "POST", ledger + "/cash", cashInput("REFUND", 100, date, "已全退"), 204);
+        crm(owner, "PUT", "/services/" + sid, service(customer, "BANQUET"), 409);
+        crm(owner, "PUT", "/services/" + sid, service(other, "OTHER"), 409);
+        crm(owner, "PUT", "/services/" + sid, service(customer, "OTHER"), 200);
+        var completed = crm(owner, "PUT", "/services/" + sid + "/status", Map.of("status", "COMPLETED"), 200);
+        crm(owner, "POST", "/services/" + sid + "/corrections", Map.of("customerId", other,
+            "actualAt", completed.path("service").path("actualAt").asText(), "description", "变更客户", "reason", "录入核查"), 409);
     }
 
     @Test void simultaneousCashRetriesWriteOnceAndIdenticalNewBookingsRemainIndependent() throws Exception {

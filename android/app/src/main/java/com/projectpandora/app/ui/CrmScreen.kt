@@ -31,6 +31,8 @@ private enum class CrmAction { CUSTOMER, SERVICE, COMPLETE, CANCEL, TRANSFER, NO
 internal fun CompanyBusinessScreen(
     state: AppState, model: PandoraViewModel,
     initialServiceId: Long? = null, onExit: (() -> Unit)? = null,
+    initialEmployeeId: Long? = null, onRefreshChanged: ((() -> Unit)?) -> Unit = {},
+    onOpenStandaloneActivities: (() -> Unit)? = null,
 ) {
     val session = state.session ?: return
     if (state.developmentPreview) {
@@ -41,13 +43,13 @@ internal fun CompanyBusinessScreen(
     }
     val api = remember(session.server) { ApiClient(session.server) }
     val scope = rememberCoroutineScope()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(if (initialEmployeeId == null) 0 else 1) }
     var routes by rememberSaveable(initialServiceId) {
         mutableStateOf(arrayListOf(initialServiceId?.let { "service/$it" } ?: "list"))
     }
     var search by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("") }
-    var employeeId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var employeeId by rememberSaveable { mutableStateOf(initialEmployeeId) }
     val route = routes.last()
     var revision by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
@@ -63,6 +65,11 @@ internal fun CompanyBusinessScreen(
     var action by remember(route) { mutableStateOf<CrmAction?>(null) }
     var orderTarget by remember(route) { mutableStateOf<CrmOrder?>(null) }
     var useTarget by remember(route) { mutableStateOf<CrmCardUse?>(null) }
+    val updateRefresh by rememberUpdatedState(onRefreshChanged)
+    DisposableEffect(Unit) {
+        updateRefresh { if (!busy) revision++ }
+        onDispose { updateRefresh(null) }
+    }
 
     fun open(kind: String, id: Long) {
         val next = "$kind/$id"
@@ -185,8 +192,11 @@ internal fun CompanyBusinessScreen(
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ControlButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading && customers.isNotEmpty()) { Text("登记服务") }
+                            ControlButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading && customers.any { it.canRegisterService }) { Text("登记服务") }
                             ControlTextButton(onClick = { revision++ }, enabled = !loading) { Text("刷新") }
+                        }
+                        if (onOpenStandaloneActivities != null) {
+                            ControlTextButton(onClick = onOpenStandaloneActivities) { Text("独立活动") }
                         }
                     }
                     item {
@@ -212,7 +222,7 @@ internal fun CompanyBusinessScreen(
                     }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ControlButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading) { Text("登记服务") }
+                            if (row.canRegisterService) ControlButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading) { Text("登记服务") }
                             if (row.editable) ControlTextButton(onClick = { form(CrmAction.CUSTOMER) }, enabled = !loading) { Text("编辑档案") }
                         }
                     }
@@ -292,7 +302,10 @@ internal fun CompanyBusinessScreen(
         }
         CrmAction.TRANSFER -> if (row != null) CrmChoiceForm("转交负责人", "新负责人", members.filter { it.id != row.owner.id }.map { it.id to it.name },
             "转交原因", busy, actionError, dismiss) { owner, reason ->
-            save({ api.crmTransfer(session, row.id, owner, reason) }) { routes = ArrayList(routes.dropLast(1)) }
+            save({ api.crmTransfer(session, row.id, owner, reason) }) {
+                if (routes.size > 1) routes = ArrayList(routes.dropLast(1))
+                else onExit?.invoke()
+            }
         }
         CrmAction.NOTE -> if (row != null) CrmTextForm("跟进备注", "内容", 2000, busy, actionError, dismiss) {
             save({ api.crmFollowUp(session, row.id, it) })

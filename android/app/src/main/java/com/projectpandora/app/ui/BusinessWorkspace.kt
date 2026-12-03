@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
 import com.projectpandora.app.R
 import com.projectpandora.app.AppState
-import com.projectpandora.app.PandoraViewModel
 import com.projectpandora.app.data.*
 
 private data class BusinessExample(val id: String,val kind: String,val title: String,val subtitle: String,val detail: String,val activityDate: String?=null)
@@ -63,8 +62,8 @@ private val businessExamples=listOf(
     }
 }
 
-@Composable private fun BusinessNavigation(selected: String,onSelect: (String)->Unit) {
-    val labels=listOf("任务日历","客户与活动","员工人事")
+@Composable internal fun BusinessNavigation(selected: String,onSelect: (String)->Unit) {
+    val labels=listOf(COMPANY_CALENDAR,COMPANY_CRM,COMPANY_HR)
     val icons=listOf(R.drawable.console_calendar,R.drawable.console_duties,R.drawable.console_person)
     Surface(modifier=Modifier.padding(horizontal=16.dp,vertical=6.dp).fillMaxWidth(),
         color=MaterialTheme.colorScheme.surfaceVariant,shape=MaterialTheme.shapes.medium,
@@ -87,11 +86,7 @@ private val businessExamples=listOf(
     }
 }
 
-@Composable fun BusinessCompanyScreen(state: AppState,model: PandoraViewModel,initialTab: String="任务日历",onRefreshChanged: ((()->Unit)?)->Unit={},onTabChange: (String)->Unit={}) {
-    key(state.session?.server,state.session?.userId) { BusinessCompanyContent(state,model,initialTab,onRefreshChanged,onTabChange) }
-}
-@Composable private fun BusinessCompanyContent(state: AppState,model: PandoraViewModel,initialTab: String,onRefreshChanged: ((()->Unit)?)->Unit,onTabChange: (String)->Unit) {
-    var tab by rememberSaveable {mutableStateOf(initialTab)}
+@Composable internal fun StandaloneBusinessScreen(state: AppState,onRefreshChanged: ((()->Unit)?)->Unit,onExit: ()->Unit) {
     var category by rememberSaveable {mutableStateOf("")}
     var query by rememberSaveable {mutableStateOf("")}
     var selectedId by rememberSaveable {mutableStateOf<String?>(null)}
@@ -117,36 +112,18 @@ private val businessExamples=listOf(
         catch(e: Exception){error=failure(e)}
         finally {busy=false}
     }}
-    DisposableEffect(tab,busy,preview) {
-        onRefreshChanged(if(tab=="客户与活动" && !preview && !busy)({reload()}) else null)
+    DisposableEffect(busy,preview) {
+        onRefreshChanged(if(!preview && !busy)({reload()}) else null)
         onDispose {onRefreshChanged(null)}
     }
     LaunchedEffect(Unit) {reload()}
-    LaunchedEffect(tab) {onTabChange(tab);if(tab=="员工人事")model.loadDirectory()}
     val examples=if(preview)businessExamples+extraActivities else records.map {BusinessExample(it.id.toString(),when(it.kind){"customer"->"客户与会员";"service"->"权益与服务";else->"业务活动"},it.title,it.subtitle,it.detail,it.activityDate)}
     fun isConfirmed(entry: BusinessExample)=if(preview)confirmed[entry.id]==true else records.any {it.id.toString()==entry.id && it.status=="confirmed"}
     val selected=examples.firstOrNull {it.id==selectedId}
-    BackHandler(enabled=tab!="任务日历") {if(category.isNotEmpty())category="" else tab="任务日历"}
+    BackHandler(enabled=category.isNotEmpty()) {category="";query=""}
     Column(Modifier.fillMaxSize()) {
-        BusinessNavigation(tab,onSelect={tab=it;category="";query=""})
-        if(tab=="任务日历")Box(Modifier.weight(1f)) {CalendarScreen(state,model)}
-        else LazyColumn(Modifier.weight(1f).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=6.dp,bottom=24.dp)) {
-            if(tab=="员工人事") {
-                if(preview)item {PreviewNotice()}
-                item {Text("员工与人事",style=MaterialTheme.typography.titleLarge,modifier=Modifier.inkReadingSurface())}
-                item {Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        PersonnelTile("公司通讯录","部门与岗位",R.drawable.console_person,Modifier.weight(1f)) {model.screen("directory")}
-                        PersonnelTile("组织与工作","下属与工作记录",R.drawable.console_calendar,Modifier.weight(1f),AppRoles.canViewDown(state.session?.role ?: "")) {model.screen("organization")}
-                    }
-                    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        PersonnelTile("本人档案","资料与材料",R.drawable.console_log,Modifier.weight(1f)) {model.screen("archive")}
-                        PersonnelTile("合同提醒","待开放",R.drawable.console_bell,Modifier.weight(1f),false) {}
-                    }
-                }}
-                item {BusinessProfileEntries()}
-
-            } else {
+        BackdropTextButton(onClick=onExit,modifier=Modifier.padding(horizontal=16.dp)) {Text("‹ 返回客户与活动")}
+        LazyColumn(Modifier.weight(1f).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=6.dp,bottom=24.dp)) {
                 val dashboard=category.isEmpty() && query.isBlank()
                 if(category.isNotEmpty())item {Text(category,style=MaterialTheme.typography.titleMedium,modifier=Modifier.inkReadingSurface())}
                 item {Text(if(preview)"示例数据 · 本地预览" else "业务记录 · 按组织权限显示",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())}
@@ -177,7 +154,6 @@ private val businessExamples=listOf(
                 if(visible.isEmpty())item {Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth()) {
                     Text(if(!loaded)if(busy)"正在读取业务数据…" else "尚未读取业务数据，请重试" else if(category=="商城订单")"商城订单尚未接入" else "暂无匹配记录",modifier=Modifier.padding(24.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }}
-            }
         }
     }
     selected?.let {entry->AlertDialog(onDismissRequest={if(!busy)selectedId=null},title={Text(entry.title)},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -334,7 +310,7 @@ private val businessExamples=listOf(
     }
 }
 
-@Composable private fun PersonnelTile(title: String,subtitle: String,icon: Int,modifier: Modifier,enabled: Boolean=true,onClick: ()->Unit) {
+@Composable internal fun PersonnelTile(title: String,subtitle: String,icon: Int,modifier: Modifier,enabled: Boolean=true,onClick: ()->Unit) {
     OutlinedCard(onClick=onClick,enabled=enabled,modifier=modifier.heightIn(min=108.dp),shape=MaterialTheme.shapes.medium,
         border=BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.16f)),
         colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)) {

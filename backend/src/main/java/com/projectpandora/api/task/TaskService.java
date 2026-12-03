@@ -39,8 +39,10 @@ public class TaskService {
     }
     public TaskResponse detail(Long id) {
         var me=access.assertBusiness();var task=activeTask(id);
-        if(canReadDetail(task,me)) return TaskResponse.from(task);
-        throw new ApiException(403,"无权查看该任务");
+        if(!canReadDetail(task,me)) throw new ApiException(403,"无权查看该任务");
+        var expiryHistory = events.findByTaskIdAndEventTypeOrderByIdDesc(id, TaskEventEntity.APPROVAL_EXPIRED).stream()
+            .map(event -> new TaskResponse.ApprovalExpiry(event.getCreatedAt(), event.getNote())).toList();
+        return TaskResponse.from(task, expiryHistory);
     }
     public Optional<TaskResponse> readableDetail(Long id) {
         var me=access.assertBusiness();

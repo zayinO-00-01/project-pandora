@@ -3,6 +3,7 @@ package com.projectpandora.app.data
 internal data class CrmMember(val id: Long, val name: String)
 internal data class CrmCustomer(
     val id: Long, val kind: String, val name: String, val contactName: String, val phone: String, val editable: Boolean,
+    val canRegisterService: Boolean = false,
 )
 internal data class CrmCustomerInput(val kind: String, val name: String, val contactName: String, val phone: String)
 internal data class CrmCustomerDetail(val customer: CrmCustomer, val services: List<CrmService>)

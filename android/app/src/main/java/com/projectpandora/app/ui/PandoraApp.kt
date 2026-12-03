@@ -60,17 +60,15 @@ import java.time.format.DateTimeFormatter
         }
         return
     }
-    LaunchedEffect(state.screen,state.editor!=null,state.selectedTaskId,state.dispatchOpen) {model.selectDate(today().toString())}
     val feedback=LocalControlFeedback.current
     var homePanelOpen by remember {mutableStateOf(false)}
-    var companyTab by remember {mutableStateOf("任务日历")}
+    var companyTab by rememberSaveable(state.session.server,state.session.userId) {mutableStateOf(COMPANY_CALENDAR)}
     val homeHeader=state.editor==null && state.selectedTaskId==null && state.screen in listOf("home","ai")
     var directoryRefresh by remember {mutableStateOf<(() -> Unit)?>(null)}
     var businessRefresh by remember {mutableStateOf<(() -> Unit)?>(null)}
     var syncDetails by remember {mutableStateOf(false)}
     val pageState=rememberSaveableStateHolder()
     var showLogCalendar by rememberSaveable(state.session.server,state.session.userId) {mutableStateOf(false)}
-    var showCompanyBusiness by rememberSaveable(state.session.server,state.session.userId) {mutableStateOf(false)}
     val readFailures=listOfNotNull(state.panelError?.let {"总览：$it"},state.taskError?.let {"任务：$it"},state.logError?.let {"日志：$it"})
     val retained=state.tasks.isNotEmpty() || state.logs.isNotEmpty() || state.panels!=null
     if(syncDetails)AlertDialog(modifier=Modifier.panelOutline(MaterialTheme.shapes.extraLarge),onDismissRequest={syncDetails=false},title={Text("同步失败")},text={Text(readFailures.joinToString("\n\n")+if(retained)"\n\n正在显示上次成功读取的内容。" else "\n\n暂时无法读取工作内容。")},confirmButton={ControlTextButton(onClick={syncDetails=false;model.refresh()},enabled=!state.loading) {Text("重试")}},dismissButton={ControlTextButton(onClick={syncDetails=false}) {Text("关闭")}})
@@ -80,7 +78,7 @@ import java.time.format.DateTimeFormatter
         if(!state.saving)when {
             state.screen=="crm-service" -> model.screen("notifications")
             state.screen=="logs" && showLogCalendar -> showLogCalendar=false
-            state.screen=="day" && showCompanyBusiness -> showCompanyBusiness=false
+            state.screen=="day" && companyTab!=COMPANY_CALENDAR -> companyTab=COMPANY_CALENDAR
             state.screen=="labels" -> model.screen("profile")
             state.screen in listOf("organization","inbox") -> model.backFromWorkspace()
             state.screen in listOf("tasks","directory","archive") -> model.screen("day")
@@ -125,11 +123,11 @@ import java.time.format.DateTimeFormatter
         if(state.developmentPreview)Text("本地预览",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())
     }},actions={
         if(state.screen=="day" && state.selectedTaskId==null && !state.dispatchOpen)Row(Modifier.padding(end=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            if(companyTab=="任务日历")CompanyBookButton("全部任务",R.drawable.company_task_book,!state.saving) {model.screen("tasks")}
-            if(companyTab!="任务日历")WorkspaceHeaderButton("刷新",R.drawable.console_sync,!state.saving && (companyTab=="员工人事" || businessRefresh!=null)) {
-                if(companyTab=="员工人事")model.loadDirectory() else businessRefresh?.invoke()
+            if(companyTab==COMPANY_CALENDAR)CompanyBookButton("全部任务",R.drawable.company_task_book,!state.saving) {model.screen("tasks")}
+            if(companyTab==COMPANY_CRM)WorkspaceHeaderButton("刷新",R.drawable.console_sync,!state.saving && businessRefresh!=null) {
+                businessRefresh?.invoke()
             }
-            CompanyBookButton("通讯录",R.drawable.company_phone_book,!state.saving) {model.screen("directory")}
+            if(companyTab==COMPANY_CALENDAR)CompanyBookButton("通讯录",R.drawable.company_phone_book,!state.saving) {model.screen("directory")}
         }
         if(!showFloating && !state.dispatchOpen && state.selectedTaskId==null && state.screen in listOf("directory","organization","archive","tasks","inbox"))WorkspaceHeaderButton("刷新",R.drawable.console_sync,!state.saving) {
             when(state.screen) {"directory"->(directoryRefresh ?: model::loadDirectory).invoke();"organization"->model.loadOrganization();"archive"->model.loadProfile();else->model.refresh()}

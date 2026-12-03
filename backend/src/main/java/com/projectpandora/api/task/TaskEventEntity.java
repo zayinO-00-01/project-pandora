@@ -13,13 +13,15 @@ import java.time.Instant;
 @Entity
 @Table(name = "task_events")
 public class TaskEventEntity {
+    static final String APPROVAL_EXPIRED = "approval_expired";
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     @Column(name = "task_id", nullable = false)
     private Long taskId;
     @Column(name = "event_type", nullable = false, length = 32)
     private String eventType;
-    @Column(name = "actor_id", nullable = false)
+    @Column(name = "actor_id")
     private Long actorId;
     @Column(columnDefinition = "TEXT")
     private String note;

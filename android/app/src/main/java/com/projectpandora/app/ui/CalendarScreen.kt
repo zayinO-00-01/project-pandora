@@ -171,9 +171,11 @@ private data class CalendarScheduleRequest(val task: CalendarTaskPreview,val tar
             )
         }
         CalendarDragLayer(itemDrag) {
-        LazyColumn(Modifier.fillMaxSize().nestedScroll(calendarScroll).padding(horizontal=16.dp),state=listState,verticalArrangement=Arrangement.spacedBy(4.dp),contentPadding=PaddingValues(bottom=32.dp)) {
+        Column(Modifier.fillMaxSize()) {
+        state.workspaceError?.let { Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { Hint(it, true) } }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().nestedScroll(calendarScroll).padding(horizontal=16.dp),state=listState,verticalArrangement=Arrangement.spacedBy(4.dp),contentPadding=PaddingValues(bottom=32.dp)) {
             item(key="company-calendar") {
-                WorkspaceCalendar(selected,resetOnEnter=true,onDate={model.selectDate(it.toString())},mode=mode,
+                WorkspaceCalendar(selected,onDate={model.selectDate(it.toString())},mode=mode,
                     onMode={expanded=false;model.calendarMode(it)},gridHeight=height.dp,monthGridHeight=monthHeight.dp,
                     onResizeToggle={applySize(if(currentSize=="normal")"week" else "normal")},drag=itemDrag) {date->
                     val summary=if(state.developmentPreview) {
@@ -231,6 +233,7 @@ private data class CalendarScheduleRequest(val task: CalendarTaskPreview,val tar
         item(key="calendar-agenda-status") {
             CalendarPageStatus(agendaLoading,agendaError,agenda?.nextPage!=null,::retryAgenda,::nextPage)
         }
+    }
     }
     }
     }

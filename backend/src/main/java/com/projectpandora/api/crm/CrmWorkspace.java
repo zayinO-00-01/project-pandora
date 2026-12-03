@@ -29,7 +29,7 @@ class CrmWorkspace {
     record Customer(long id, String kind, String name, String contactName, String phone, long createdBy,
                     LocalDateTime createdAt) {}
     record CustomerView(long id, String kind, String name, String contactName, String phone,
-                        boolean editable, LocalDateTime createdAt) {}
+                        boolean editable, boolean canRegisterService, LocalDateTime createdAt) {}
     record ServiceInput(Long customerId, String kind, LocalDateTime scheduledAt, String description, Set<Long> participantIds) {}
     record ServiceRow(long id, long customerId, long ownerId, String kind, String status, LocalDateTime scheduledAt,
                       LocalDateTime actualAt, String description, long receivableCents, LocalDateTime createdAt) {}
@@ -79,7 +79,8 @@ class CrmWorkspace {
         var services = all.servicesByCustomer().getOrDefault(customer.id(), List.of());
         var orders = all.orderOwners().getOrDefault(customer.id(), Set.of());
         return (services.isEmpty() && orders.isEmpty() && customer.createdBy() == scope.id())
-            || services.stream().anyMatch(s -> s.ownerId() == scope.id()) || orders.contains(scope.id());
+            || services.stream().anyMatch(s -> s.ownerId() == scope.id() && !"CANCELLED".equals(s.status()))
+            || orders.contains(scope.id());
     }
 
     private boolean visible(Scope scope, Visibility all, Customer customer) {
@@ -95,7 +96,8 @@ class CrmWorkspace {
             phone = phone.isBlank() ? "" : "****" + (phone.length() > 4 ? phone.substring(phone.length() - 4) : "");
             contact = contact.isBlank() ? "" : contact.substring(0, contact.offsetByCodePoints(0, 1)) + "**";
         }
-        return new CustomerView(row.id(), row.kind(), row.name(), contact, phone, full, row.createdAt());
+        return new CustomerView(row.id(), row.kind(), row.name(), contact, phone, full,
+            full || all.linkedCustomers().contains(row.id()), row.createdAt());
     }
 
     @Transactional(readOnly = true)
@@ -127,6 +129,10 @@ class CrmWorkspace {
         if (!visible(scope, all, customer)) throw missing();
         return customer;
     }
+    private void checkServiceCustomer(Scope scope, Visibility all, long id) {
+        var customer = visibleCustomer(scope, all, id);
+        if (!manages(scope, all, customer) && !all.linkedCustomers().contains(id)) throw denied();
+    }
 
     static CustomerInput clean(CustomerInput input) {
         if (!"PERSON".equals(input.kind()) && !"COMPANY".equals(input.kind())) throw bad("请选择客户类型");
@@ -150,7 +156,8 @@ class CrmWorkspace {
     List<Customer> duplicates(CustomerInput input, long exclude) {
         String phone = phoneKey(input.phone());
         return matches(input.kind(), input.name(), input.phone(), exclude).stream()
-            .filter(c -> c.kind().equals("COMPANY") || input.kind().equals("COMPANY") ||
+            .filter(c -> c.kind().equals(input.kind()))
+            .filter(c -> c.kind().equals("COMPANY") ||
                 phone.isEmpty() || c.phone().isEmpty() || phone.equals(phoneKey(c.phone())))
             .toList();
     }
@@ -186,7 +193,7 @@ class CrmWorkspace {
         String name = optional(match.name(), 120, "客户名称"), phone = optional(match.phone(), 30, "联系电话");
         if (name.isBlank() && phoneKey(phone).length() < 5) throw bad("请填写准确的客户名称或联系电话");
         return matches(match.kind(), name, phone, 0).stream().map(c ->
-            new CustomerView(c.id(), c.kind(), c.name(), c.contactName(), c.phone(), false, c.createdAt())).toList();
+            new CustomerView(c.id(), c.kind(), c.name(), c.contactName(), c.phone(), false, false, c.createdAt())).toList();
     }
 
     @Transactional
@@ -284,16 +291,26 @@ class CrmWorkspace {
         if (value.isAfter(now())) throw bad("实际服务时间不能晚于现在");
         return value;
     }
+    private void checkCashClassification(ServiceRow previous, long customerId, String kind) {
+        if ((customerId != previous.customerId() || !kind.equals(previous.kind()))
+            && db.number("SELECT COUNT(*) FROM crm_cash WHERE service_id=?", previous.id()) > 0)
+            throw conflict("已有收退款流水，不能更换客户或业务类型");
+    }
     @Transactional
     public ServiceDetail saveService(Long id, ServiceInput input) {
         db.lock();
         var scope = access.business();
         if (input.customerId() == null) throw bad("请选择客户");
-        visibleCustomer(scope, visibility(scope), input.customerId());
+        var all = visibility(scope);
+        var previous = id == null ? null : visibleService(scope, all, id);
+        if (previous != null) {
+            if (previous.ownerId() != scope.id()) throw denied();
+            if (!previous.status().equals("PENDING")) throw conflict("只有待服务记录可以编辑");
+        }
+        if (previous == null || previous.customerId() != input.customerId())
+            checkServiceCustomer(scope, all, input.customerId());
         if (input.kind() == null || !SERVICE_KINDS.contains(input.kind())) throw bad("请选择业务类型");
         var date = scheduled(input.scheduledAt());
-        var previous = id == null ? null : owned(scope, id);
-        if (previous != null && !previous.status().equals("PENDING")) throw conflict("只有待服务记录可以编辑");
         var people = participants(scope, id, input.participantIds());
         String text = required(input.description(), 2000, "服务说明");
         if (id == null) {
@@ -303,9 +320,7 @@ class CrmWorkspace {
                 """, input.customerId(), scope.id(), input.kind(), date, text, now());
             event(id, scope, "CREATED", "登记服务");
         } else {
-            if (previous.customerId() != input.customerId()
-                && db.number("SELECT COUNT(*) FROM crm_cash WHERE service_id=?", id) > 0)
-                throw conflict("已有收退款流水，不能更换客户");
+            checkCashClassification(previous, input.customerId(), input.kind());
             db.write("UPDATE crm_services SET customer_id=?,kind=?,scheduled_at=?,description=? WHERE id=?",
                 input.customerId(), input.kind(), date, text, id);
             db.write("DELETE FROM crm_service_members WHERE service_id=?", id);
@@ -375,12 +390,12 @@ class CrmWorkspace {
         long owner = input.ownerId() == null ? row.ownerId() : input.ownerId();
         if (owner != row.ownerId()) scope.active(owner);
         boolean changedCustomer = customer != row.customerId();
-        if (changedCustomer) visibleCustomer(scope, all, customer);
+        if (owner == scope.id() && (changedCustomer || owner != row.ownerId())) checkServiceCustomer(scope, all, customer);
+        else if (changedCustomer) visibleCustomer(scope, all, customer);
         if (date.equals(row.actualAt()) && text.equals(row.description()) && !changedCustomer && owner == row.ownerId()) return;
         if ((changedCustomer || !date.equals(row.actualAt())) && db.number("SELECT COUNT(*) FROM crm_card_uses WHERE service_id=?", id) > 0)
             throw conflict("已登记年卡使用的服务不能更改客户或实际时间");
-        if (changedCustomer && db.number("SELECT COUNT(*) FROM crm_cash WHERE service_id=?", id) > 0)
-            throw conflict("已有收退款流水，不能更换客户");
+        checkCashClassification(row, customer, row.kind());
         event(id, scope, "CORRECTED", "原因：" + reason + "\n原客户编号：" + row.customerId() + "\n原负责人编号：" + row.ownerId()
             + "\n原实际时间：" + row.actualAt() + "\n原说明：" + row.description());
         db.write("UPDATE crm_services SET customer_id=?,owner_id=?,actual_at=?,description=? WHERE id=?", customer, owner, date, text, id);

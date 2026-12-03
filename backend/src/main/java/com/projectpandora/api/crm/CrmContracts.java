@@ -26,9 +26,9 @@ class CrmContracts {
         this.notifications = notifications;
     }
 
-    record StaffRow(long userId, String department, String jobTitle) {}
-    record Staff(long id, String name, boolean disabled, String department, String jobTitle) {}
-    record StaffInput(String department, String jobTitle) {}
+    record StaffRow(long userId, String jobTitle, String responsibilities) {}
+    record Staff(long id, String name, Role role, boolean disabled, String department, String jobTitle, String responsibilities) {}
+    record StaffInput(String jobTitle, String responsibilities) {}
     record Contract(long id, long userId, String title, LocalDate startOn, LocalDate endOn, String fileName) {}
     record Pdf(String fileName, byte[] pdfData) {}
     record Dates(LocalDate startOn, LocalDate endOn, String reason) {}
@@ -38,30 +38,30 @@ class CrmContracts {
     List<Staff> staff() {
         var scope = access.requiredPermission(CrmAccess.CONTRACTS);
         var profiles = new HashMap<Long, StaffRow>();
-        db.rows(StaffRow.class, "SELECT * FROM crm_staff_profiles").forEach(s -> profiles.put(s.userId(), s));
+        db.rows(StaffRow.class, "SELECT user_id,job_title,responsibilities FROM crm_staff_profiles")
+            .forEach(s -> profiles.put(s.userId(), s));
         return scope.users().values().stream().filter(u -> u.getRole() != Role.ADMIN).sorted(Comparator.comparing(UserEntity::getId))
             .map(u -> {
                 var custom = profiles.get(u.getId());
-                return new Staff(u.getId(), scope.name(u.getId()), u.isDisabled(),
-                    custom == null ? department(scope, u) : custom.department(), custom == null ? "" : custom.jobTitle());
+                return new Staff(u.getId(), scope.name(u.getId()), u.getRole(), u.isDisabled(),
+                    CrmEmploymentProfiles.department(u, scope.users()::get),
+                    custom == null ? "" : custom.jobTitle(), custom == null ? "" : custom.responsibilities());
             }).toList();
-    }
-    private String department(CrmAccess.Scope scope, UserEntity user) {
-        var seen = new HashSet<Long>();
-        for (var current = user; current != null && seen.add(current.getId()); current = scope.users().get(current.getManagerId()))
-            if (current.getDepartmentName() != null && !current.getDepartmentName().isBlank()) return current.getDepartmentName();
-        return "";
     }
     @Transactional
     public void saveStaff(long id, StaffInput input) {
         db.lock();
         var scope = access.requiredPermission(CrmAccess.CONTRACTS);
         employee(scope, id);
-        var department = optional(input.department(), 64, "部门");
         var job = optional(input.jobTitle(), 64, "岗位");
-        if (db.number("SELECT COUNT(*) FROM crm_staff_profiles WHERE user_id=?", id) == 0)
-            db.write("INSERT INTO crm_staff_profiles (user_id,department,job_title) VALUES (?,?,?)", id, department, job);
-        else db.write("UPDATE crm_staff_profiles SET department=?,job_title=? WHERE user_id=?", department, job, id);
+        var responsibilities = input.responsibilities() == null ? null : optional(input.responsibilities(), 1000, "工作职责");
+        if (db.number("SELECT COUNT(*) FROM crm_staff_profiles WHERE user_id=?", id) == 0) {
+            db.write("INSERT INTO crm_staff_profiles (user_id,department,job_title,responsibilities) VALUES (?,'',?,?)",
+                id, job, Objects.requireNonNullElse(responsibilities, ""));
+        } else {
+            db.write("UPDATE crm_staff_profiles SET job_title=?,responsibilities=COALESCE(?,responsibilities) WHERE user_id=?",
+                job, responsibilities, id);
+        }
         db.audit(scope.id(), "STAFF_PROFILE", "user=" + id);
     }
     private void employee(CrmAccess.Scope scope, long id) {

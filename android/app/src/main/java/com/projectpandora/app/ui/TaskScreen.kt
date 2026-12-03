@@ -117,8 +117,15 @@ import java.time.format.DateTimeFormatter
                 }
             }
             if(taskIsApproved(task) && !task.deleted && state.taskNote.taskId==task.id)item {PrivateTaskNote(state,model)}
-            if(!taskIsApproved(task))item {Hint(if(task.approvalStatus=="pending")"等待创建人当前直属上级审核，批准后才能开始反馈进度。" else "此任务未获批准，请根据审核意见重新安排。")}
-            if(!task.approvalNote.isNullOrBlank())item {Hint("审核意见：${task.approvalNote}")}
+            if(!taskIsApproved(task) && !taskApprovalExpired(task))item {Hint(if(task.approvalStatus=="pending")"等待创建人当前直属上级审核，批准后才能开始反馈进度。" else "此任务未获批准，请根据审核意见重新安排。")}
+            if(taskApprovalExpired(task) && task.approvalExpiryHistory.isNullOrEmpty()) {
+                item {Hint(task.approvalNote.orEmpty())}
+            } else if(!taskApprovalExpired(task) && !task.approvalNote.isNullOrBlank()) {
+                item {Hint("审核意见：${task.approvalNote}")}
+            }
+            task.approvalExpiryHistory.orEmpty().forEach { closure ->
+                item {Hint("${dueLabel(closure.closedAt)} · ${closure.reason}")}
+            }
             if(ordinaryDetail && task.createdBy==mine && (task.approvalStatus=="pending" || task.reviewStatus=="pending_change"))item {
                 ControlOutlinedButton(onClick={model.withdrawTask(task.id)},enabled=!state.saving) {Text("撤回申请")}
             }

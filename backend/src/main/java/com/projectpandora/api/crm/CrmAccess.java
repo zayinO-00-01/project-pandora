@@ -13,7 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 class CrmAccess {
     static final String IMPORT = "SHOP_IMPORT", FINANCE = "FINANCE", CONTRACTS = "CONTRACTS",
         CARD = "CARD_CORRECT", REVIEW = "CUSTOMER_REVIEW", SERVICE = "SERVICE_CORRECT";
-    static final Set<String> PERMISSIONS = Set.of(IMPORT, FINANCE, CONTRACTS, CARD, REVIEW, SERVICE);
+    static final String REVENUE = "REVENUE_SUMMARY";
+    static final Set<String> PERMISSIONS = Set.of(IMPORT, FINANCE, REVENUE, CONTRACTS, CARD, REVIEW, SERVICE);
     private final AccessService access;
     private final UserRepository users;
     private final CrmStore db;
@@ -70,7 +71,8 @@ class CrmAccess {
     Capabilities capabilities() {
         var me = access.currentUser();
         var permissions = me.getRole() == Role.ADMIN ? Set.<String>of() : permissions(me.getId());
-        return new Capabilities(me.getRole() == Role.ADMIN, me.getRole() == Role.FOUNDER || permissions.contains(FINANCE), permissions);
+        boolean revenue = me.getRole() == Role.FOUNDER || permissions.contains(FINANCE) || permissions.contains(REVENUE);
+        return new Capabilities(me.getRole() == Role.ADMIN, revenue, permissions);
     }
     List<Member> members() {
         var scope = business();

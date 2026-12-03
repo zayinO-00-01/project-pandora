@@ -39,8 +39,11 @@ import com.projectpandora.app.data.*
                     }
                 }
                 Text("任职信息",style=MaterialTheme.typography.titleMedium)
-                val contact=state.directory.firstOrNull {it.id==profile.id}
-                ArchiveField("所属部门",if(profile.role=="FOUNDER")"不隶属部门" else contact?.departmentName)
+                val department=profile.departmentName ?: if(profile.role=="FOUNDER")"不隶属部门"
+                    else state.directory.firstOrNull {it.id==profile.id}?.departmentName
+                ArchiveField("所属部门",department)
+                ArchiveField("岗位",profile.jobTitle)
+                ArchiveField("工作职责",profile.responsibilities)
                 ArchiveField("入职日期",profile.hireDate)
                 if(profile.role!="FOUNDER")ArchiveField("直属上级",profile.managerName ?: if(profile.role=="FOUNDER")"无直属上级" else null)
                 HorizontalDivider()

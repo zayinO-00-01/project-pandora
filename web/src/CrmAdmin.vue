@@ -1,12 +1,13 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { api } from './api';
+import { roles } from './admin-state';
 import { cashSubmission } from './cash-submission';
 
 const props = defineProps({ session: Object, capabilities: Object, users: Array });
 const emit = defineEmits(['expired']);
 const rights = {
-  SHOP_IMPORT: '商城订单导入', FINANCE: '收退款与台账', CONTRACTS: '员工档案与合同',
+  SHOP_IMPORT: '商城订单导入', FINANCE: '收退款与台账', REVENUE_SUMMARY: '经营汇总', CONTRACTS: '员工档案与合同',
   CUSTOMER_REVIEW: '疑似重复客户复核', CARD_CORRECT: '年卡核销撤销', SERVICE_CORRECT: '服务更正及停用账号交接',
 };
 const kindNames = {
@@ -16,7 +17,7 @@ const kindNames = {
 const permissions = code => props.capabilities.permissions?.includes(code);
 const sections = computed(() => [
   ['imports', '商城导入', permissions('SHOP_IMPORT')],
-  ['finance', '财务台账', props.capabilities.revenue],
+  ['finance', permissions('FINANCE') ? '财务台账' : '经营汇总', props.capabilities.revenue],
   ['contracts', '员工与合同', permissions('CONTRACTS')],
   ['review', '客户查重复核', permissions('CUSTOMER_REVIEW')],
   ['grants', '二期授权', props.capabilities.administrator],
@@ -170,12 +171,15 @@ function addCash() {
   });
 }
 
-const staff = ref([]), contracts = ref([]), staffId = ref(null), profile = reactive({ department: '', jobTitle: '' });
+const staff = ref([]), contracts = ref([]), staffId = ref(null);
+const selectedStaff = computed(() => staff.value.find(item => item.id === staffId.value));
+const roleName = value => roles.find(role => role.value === value)?.label || value;
+const profile = reactive({ jobTitle: '', responsibilities: '' });
 const contractForm = ref(null), editingDates = ref(null);
 const correction = reactive({ startOn: '', endOn: '', reason: '' });
 function chooseStaff() {
-  const row = staff.value.find(item => item.id === staffId.value);
-  Object.assign(profile, { department: row?.department || '', jobTitle: row?.jobTitle || '' });
+  const row = selectedStaff.value;
+  Object.assign(profile, { jobTitle: row?.jobTitle || '', responsibilities: row?.responsibilities || '' });
   editingDates.value = null;
 }
 async function loadContracts() {
@@ -184,7 +188,7 @@ async function loadContracts() {
 function saveProfile() {
   run(async () => {
     await request(`/admin/staff/${staffId.value}`, { method: 'PUT', body: profile });
-    success.value = '已保存部门和岗位。'; await loadContracts();
+    success.value = '员工档案已保存。'; await loadContracts();
   });
 }
 function uploadContract() {
@@ -362,12 +366,14 @@ onMounted(() => activate(tab.value));
 
     <template v-if="tab === 'contracts'">
       <section class="panel crm-block">
-        <h2>员工部门和岗位</h2>
+        <h2>员工档案</h2>
         <label>员工<select v-model="staffId" :disabled="busy" @change="chooseStaff"><option :value="null">全部员工</option>
           <option v-for="person in staff" :key="person.id" :value="person.id">{{ person.name }}{{ person.disabled ? '（停用）' : '' }}</option></select></label>
-        <form v-if="staffId" class="crm-actions" @submit.prevent="saveProfile">
-          <label>部门<input v-model="profile.department" maxlength="64"></label>
-          <label>岗位<input v-model="profile.jobTitle" maxlength="64"></label>
+        <form v-if="selectedStaff" class="crm-actions" @submit.prevent="saveProfile">
+          <label>所属部门<input :value="selectedStaff.department" readonly></label>
+          <label>组织角色<input :value="roleName(selectedStaff.role)" readonly></label>
+          <label>岗位<input v-model.trim="profile.jobTitle" maxlength="64" :disabled="busy"></label>
+          <label class="crm-responsibilities">工作职责<textarea v-model.trim="profile.responsibilities" maxlength="1000" rows="3" :disabled="busy"></textarea></label>
           <button class="button primary" :disabled="busy">保存档案</button>
         </form>
       </section>
@@ -425,6 +431,8 @@ onMounted(() => activate(tab.value));
 .crm-admin label { display: grid; gap: 4px; max-width: 100%; }
 .crm-admin label.crm-option { display: flex; align-items: center; }
 .crm-option input { width: auto; margin-right: 6px; }
+.crm-responsibilities { flex-basis: 100%; }
+.crm-responsibilities textarea { width: 100%; font: inherit; border: 1px solid var(--line); border-radius: 7px; color: inherit; padding: 10px 12px; resize: vertical; }
 .crm-admin input[type=file] { max-width: 100%; }
 .crm-admin select { max-width: min(100%, 32rem); }
 </style>

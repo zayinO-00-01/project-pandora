@@ -107,6 +107,7 @@ internal fun CrmServiceForm(initial: CrmService?, customer: CrmCustomer?, custom
                             members: List<CrmMember>, busy: Boolean, error: String?, dismiss: () -> Unit,
                             submit: (CrmServiceInput) -> Unit) {
     val available = (listOfNotNull(customer) + customers).distinctBy { it.id }
+        .filter { it.canRegisterService || it.id == initial?.customerId }
     var customerId by rememberSaveable { mutableStateOf(initial?.customerId ?: customer?.id) }
     var kind by rememberSaveable { mutableStateOf(initial?.kind ?: "VISIT") }
     var date by rememberSaveable { mutableStateOf(initial?.scheduledAt ?: currentTime().toString()) }
