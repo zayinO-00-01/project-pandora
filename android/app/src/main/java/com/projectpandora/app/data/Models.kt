@@ -12,7 +12,8 @@ data class ActionResult(val message: String)
 data class UserSummary(val id: Long, val username: String, val displayName: String?, val role: String)
 data class Profile(val id: Long, val username: String, val role: String, val displayName: String?, val managerId: Long?,
     val managerName: String?, val avatar: String?, val avatarImage: String?, val phone: String?, val birthDate: String?,
-    val gender: String?, val hireDate: String?, val emergencyContact: String?, val emergencyPhone: String?, val address: String?)
+    val gender: String?, val hireDate: String?, val emergencyContact: String?, val emergencyPhone: String?, val address: String?,
+    val departmentName: String? = null, val jobTitle: String? = null, val responsibilities: String? = null)
 data class Organization(val members: List<UserSummary> = emptyList(),val manager: UserSummary? = null, val assignees: List<UserSummary> = emptyList())
 data class ViewRequest(val id: Long,val requester: UserSummary,val target: UserSummary,val reason: String,val status: String,val updatedAt: String)
 data class WorkLog(val id: Long, val userId: Long, val logDate: String, val content: String, val status: String, val createdAt: String, val updatedAt: String, val endDate: String? = null, val label: WorkLabel? = null,val revision: Long = 0)
@@ -24,6 +25,8 @@ data class NotificationList(val items: List<AppNotification> = emptyList(), val 
 data class LogInput(val logDate: String, val content: String, val status: String, val endDate: String? = null,val labelId: Long? = null,val labelIds: List<Long>? = null,val baseRevision: Long?=null)
 data class EditBuffer(val server: String, val userId: Long, val logId: Long?, val date: String, val content: String, val status: String, val endDate: String? = null,val labelId: Long? = null,val labelIds: List<Long>? = null,val baseRevision: Long?=null)
 
+data class TaskApprovalExpiry(val closedAt: String, val reason: String)
+
 data class DispatchTask(val id: Long, val title: String, val detail: String, val priority: String,
     val status: String, val dueAt: String?, val progress: Int?, val progressNote: String,
     val createdBy: Long, val assigneeId: Long, val creatorName: String, val assigneeName: String,
@@ -33,7 +36,7 @@ data class DispatchTask(val id: Long, val title: String, val detail: String, val
     val reviewStatus: String? = "none", val reviewReason: String? = null, val reviewedBy: Long? = null,
     val lifecycleReviewedAt: String? = null, val deleted: Boolean = false, val pendingChange: String? = null,
     val label: WorkLabel? = null, val keywords: List<TaskKeyword>? = null, val startAt: String? = null,val labelIds: List<Long>? = null,
-    val assigneeIds: List<Long>? = null) {
+    val assigneeIds: List<Long>? = null, val approvalExpiryHistory: List<TaskApprovalExpiry>? = null) {
     fun responsibleIds(): Set<Long> = (assigneeIds.orEmpty()+assigneeId).toSet()
     fun isResponsible(userId: Long?): Boolean = userId!=null && (userId==assigneeId || userId in assigneeIds.orEmpty())
 }

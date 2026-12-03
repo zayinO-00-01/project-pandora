@@ -54,7 +54,7 @@ public class AdminUserController {
         if(request.role()==Role.DEPT_HEAD)user.setDepartmentName(trimToNull(request.departmentName()));
         applyProfile(user,phone,idCard,ProfileRules.birthDateFromId(idCard),request.gender(),request.hireDate(),
             request.emergencyContact(),request.emergencyPhone(),request.address());
-        var all=new ArrayList<>(currentUsers);all.add(user);validateHierarchy(all);
+        var all=new ArrayList<>(currentUsers);all.add(user);assertExpectedManager(user,all);validateHierarchy(all);
         return ResponseEntity.status(201).body(AdminUserResponse.from(users.saveAndFlush(user)));
     }
     @PatchMapping("/{id}")
@@ -81,6 +81,7 @@ public class AdminUserController {
         if(request.disabled!=null) user.setDisabled(request.disabled);
         if(request.password!=null && !request.password.isBlank()) {user.setPasswordHash(passwords.encode(request.password));user.revokeSessions();}
         applyProfileUpdate(user,request);
+        assertExpectedManager(user,currentUsers);
         validateHierarchy(currentUsers);
         if(oldRole!=user.getRole() || !Objects.equals(oldManager,user.getManagerId()) || oldDisabled!=user.isDisabled()) {
             for(var r:requests.findByRequesterIdOrTargetIdOrderByUpdatedAtDesc(id,id)) {
@@ -98,6 +99,13 @@ public class AdminUserController {
         if(all.stream().anyMatch(user->!Objects.equals(user.getId(),id) && value.equalsIgnoreCase(trimToNull(user.getDisplayName()))))
             throw new ApiException(400,"姓名已被使用");
         return value;
+    }
+    private static void assertExpectedManager(UserEntity user,List<UserEntity> all) {
+        var manager=all.stream().filter(u->Objects.equals(u.getId(),user.getManagerId())).findFirst().orElse(null);
+        if(user.getRole()==Role.DEPT_HEAD && (manager==null || manager.getRole()!=Role.FOUNDER))
+            throw new ApiException(400,"部门老总的直属上级必须是创始人");
+        if(user.getRole()==Role.TEAM_LEAD && (manager==null || manager.getRole()!=Role.DEPT_HEAD))
+            throw new ApiException(400,"团队长的直属上级必须是所属部门的部门老总");
     }
     private static void assertRequiredManager(Role role,Long managerId) {
         if(role!=Role.ADMIN && role!=Role.FOUNDER && managerId==null) throw new ApiException(400,"请选择直属上级");

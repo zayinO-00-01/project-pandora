@@ -56,7 +56,7 @@ import androidx.compose.material.icons.outlined.Warning
     if(error) {
         var expanded by remember {mutableStateOf(false)}
         val summary=text.lineSequence().first().substringBefore('：') + if(text.contains("上次"))" · 上次内容" else ""
-        Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().inkReadingSurface().heightIn(min=48.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.Warning,null,tint=MaterialTheme.colorScheme.error,modifier=Modifier.size(16.dp))
             Text(summary,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error,maxLines=2)
             ControlTextButton(onClick={expanded=true},colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.onSurfaceVariant),contentPadding=PaddingValues(horizontal=8.dp)) {Text("详情",style=MaterialTheme.typography.labelMedium)}
@@ -72,7 +72,7 @@ import androidx.compose.material.icons.outlined.Warning
     }
 }
 @Composable fun EmptyCard(title: String, description: String) {
-    Column(Modifier.fillMaxWidth().padding(vertical=24.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical=24.dp).inkReadingSurface()) {
         Text(title,style=MaterialTheme.typography.bodyLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(6.dp));Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }

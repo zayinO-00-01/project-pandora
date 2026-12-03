@@ -66,9 +66,11 @@ fun taskHasPendingReview(task: DispatchTask,records: List<TaskReview> = emptyLis
     isPendingReview(task.reviewStatus) || records.any {it.taskId==task.id && it.status=="pending"}
 fun taskCanReportProgress(task: DispatchTask,records: List<TaskReview> = emptyList())=
     taskIsApproved(task) && !task.deleted && !taskHasPendingReview(task,records)
+fun taskApprovalExpired(task: DispatchTask) =
+    task.approvalStatus == "rejected" && task.approvalNote?.startsWith("超时关闭") == true
 fun taskFeedbackLabel(task: DispatchTask)=when(task.approvalStatus) {
     "pending"->"待上级审核"
-    "rejected"->"审核未通过"
+    "rejected"->if(taskApprovalExpired(task)) "超时关闭" else "审核未通过"
     else->{
         val overdue=task.status!="done" && task.dueAt?.let {
             runCatching {Instant.parse(it).isBefore(Instant.now())}.getOrDefault(false)

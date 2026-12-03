@@ -1,5 +1,6 @@
 package com.projectpandora.api.task;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import org.springframework.data.domain.Pageable;
@@ -24,6 +25,8 @@ public interface TaskRepository extends JpaRepository<TaskEntity,Long> {
     @EntityGraph(attributePaths={"creator","assignee"})
     @Query("select t from TaskEntity t where t.deletedAt is null and t.approvalStatus = 'pending' and t.creator.managerId = :managerId order by t.createdAt desc, t.id desc")
     List<TaskEntity> findPendingTasksForManager(@Param("managerId") Long managerId);
+    @Query("select t from TaskEntity t where t.deletedAt is null and t.approvalStatus = 'pending' and t.dueAt <= :cutoff")
+    List<TaskEntity> findExpiredPendingCreationTasks(@Param("cutoff") Instant cutoff);
     /** Tasks assigned within my scope plus any task I created, so dispatching outside my subtree stays visible. */
     @EntityGraph(attributePaths={"creator","assignee"})
     @Query("select t from TaskEntity t where t.deletedAt is null and (" + ASSIGNED_IN + " or t.creator.id = :creatorId or t.creator.managerId = :creatorId)" + NEWEST)

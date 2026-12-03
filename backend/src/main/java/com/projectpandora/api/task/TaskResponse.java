@@ -1,5 +1,6 @@
 package com.projectpandora.api.task;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.projectpandora.api.user.UserEntity;
 import java.time.Instant;
 import java.util.List;
@@ -11,9 +12,16 @@ public record TaskResponse(Long id, String title, String detail, String priority
         String approvalStatus, String approvalNote, Long reviewerId, Instant reviewedAt,
         String reviewStatus, String reviewReason, Long reviewedBy, Instant lifecycleReviewedAt,
         boolean deleted, String pendingChange, com.projectpandora.api.label.LabelResponse label, List<KeywordResponse> keywords, Instant startAt,
-        List<Long> assigneeIds) {
+        List<Long> assigneeIds,
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ApprovalExpiry> approvalExpiryHistory) {
     public record KeywordResponse(Long id,String text,Long createdBy) {}
+    public record ApprovalExpiry(Instant closedAt, String reason) {}
+
     static TaskResponse from(TaskEntity task) {
+        return from(task, List.of());
+    }
+
+    static TaskResponse from(TaskEntity task, List<ApprovalExpiry> approvalExpiryHistory) {
         var assignees = task.getAssignees();
         return new TaskResponse(task.getId(), task.getTitle(), task.getDetail(), task.getPriority(),
                 task.getStatus(),
@@ -23,7 +31,7 @@ public record TaskResponse(Long id, String title, String detail, String priority
                 task.getReviewStatus(), task.getReviewReason(), task.getReviewedBy(), task.getLifecycleReviewedAt(),
                 task.isDeleted(), task.getPendingChange(),com.projectpandora.api.label.LabelResponse.from(task.getLabel()),
                 task.getKeywords().stream().map(k->new KeywordResponse(k.getId(),k.getText(),k.getCreatedBy())).toList(), task.getStartAt(),
-                assignees.stream().map(UserEntity::getId).toList());
+                assignees.stream().map(UserEntity::getId).toList(), approvalExpiryHistory);
     }
     private static String name(UserEntity user) {
         return user.getDisplayName() == null || user.getDisplayName().isBlank() ? user.getUsername() : user.getDisplayName();

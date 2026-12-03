@@ -134,14 +134,14 @@ private data class TodoConflict(val original: DailyTodo,val proposed: DailyTodo,
         catch(e:Exception) {error=e.message ?: "读取失败，请重试"}
         finally {busy=false}
     }
-    Surface(color=MaterialTheme.colorScheme.surface.copy(alpha=.97f),shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().panelOutline()) {
+    Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().panelOutline()) {
         val drag=remember {CalendarItemDrag()}
         CalendarDragLayer(drag) {
             Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("每日事项",style=MaterialTheme.typography.titleLarge)
                 val schedules=remember(entries) {entries.map {it to it.scheduleDates()}}
                 fun todosOn(day: LocalDate)=schedules.mapNotNull {(item,dates)->item.takeIf {day in dates}}
-                WorkspaceCalendar(selected,onDate={selectedText=it.toString()},mode=mode,onMode={mode=it},drag=drag) {date->
+                WorkspaceCalendar(selected,resetOnEnter=true,onDate={selectedText=it.toString()},mode=mode,onMode={mode=it},drag=drag) {date->
                     val items=todosOn(date)
                     val shown=if(items.size>2)1 else 2
                     items.take(shown).forEach {item->
@@ -203,10 +203,13 @@ private data class TodoConflict(val original: DailyTodo,val proposed: DailyTodo,
             labelIds=chosen,labels=chosen.mapNotNull(availableLabels.associateBy {it.id}::get))
         val valid=proposed.hasValidSchedule()
         AlertDialog(
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            modifier = Modifier.panelOutline(MaterialTheme.shapes.extraLarge),
             onDismissRequest={if(!busy)editing=null},
             title={Text(if(creating)"添加个人事项" else "编辑个人事项")},
             text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(title,{title=it.take(200)},label={Text("事项内容")},enabled=!busy,modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(title,{title=it.take(200)},label={Text("事项内容")},enabled=!busy,modifier=Modifier.fillMaxWidth(),colors=inkFieldColors())
                 DeadlinePicker(start?.format(todoPickerFormat).orEmpty(),!busy,"开始时间",required=false) {
                     startAt=it.takeIf(String::isNotBlank)?.replace(' ','T')
                 }
@@ -214,7 +217,7 @@ private data class TodoConflict(val original: DailyTodo,val proposed: DailyTodo,
                     endAt=it.takeIf(String::isNotBlank)?.replace(' ','T')
                 }
                 if(!valid)Text("结束时间不能早于开始时间或事项日期",color=MaterialTheme.colorScheme.error)
-                MultiLabelPicker(availableLabels,chosen,!busy) {chosen=it}
+                MultiLabelPicker(labels,chosen,!busy,historical=item.labels.orEmpty()) {chosen=it}
                 error?.let {Text(it,color=MaterialTheme.colorScheme.error)}
             }},
             confirmButton={ControlTextButton(onClick={change(proposed,new=creating,original=item.takeUnless {creating})},
@@ -249,7 +252,7 @@ private data class TodoConflict(val original: DailyTodo,val proposed: DailyTodo,
             }},
             confirmButton={
                 if(valid)ControlTextButton(onClick={conflict=null;change(proposed,original=latest,moveDay=pending.moveDay)}) {Text("提交我的修改")}
-                else ControlTextButton(onClick={conflict=null;openEditor(latest,draft=proposed)}) {Text("返回编辑")}
+                else SmallBackButton(onClick={conflict=null;openEditor(latest,draft=proposed)})
             },
             dismissButton={ControlTextButton(onClick={conflict=null;editing=null;error=null}) {Text("采用最新版")}}
         )

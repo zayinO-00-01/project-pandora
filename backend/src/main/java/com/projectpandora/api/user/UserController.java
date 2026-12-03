@@ -1,6 +1,7 @@
 package com.projectpandora.api.user;
 
 import com.projectpandora.api.common.ApiException;
+import com.projectpandora.api.crm.CrmEmploymentProfiles;
 import com.projectpandora.api.security.AccessService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -20,8 +21,11 @@ public class UserController {
     private final AccessService access;
     private final PasswordEncoder passwords;
     private final OrganizationGuard organization;
-    public UserController(UserRepository users,AccessService access,PasswordEncoder passwords,OrganizationGuard organization) {
+    private final CrmEmploymentProfiles employmentProfiles;
+    public UserController(UserRepository users,AccessService access,PasswordEncoder passwords,OrganizationGuard organization,
+                          CrmEmploymentProfiles employmentProfiles) {
         this.users=users;this.access=access;this.passwords=passwords;this.organization=organization;
+        this.employmentProfiles=employmentProfiles;
     }
     @GetMapping
     public List<UserSummary> list() {
@@ -32,9 +36,12 @@ public class UserController {
         var principal=access.currentUser();
         var user=users.findById(principal.getId())
             .orElseThrow(()->new ApiException(404,"用户不存在"));
+        return profile(user);
+    }
+    private ProfileResponse profile(UserEntity user) {
         String managerName=user.getManagerId()==null ? null
             : users.findById(user.getManagerId()).map(UserEntity::getDisplayName).orElse(null);
-        return ProfileResponse.from(user,managerName);
+        return ProfileResponse.from(user,managerName,employmentProfiles.forOwnProfile(user));
     }
     @PutMapping("/me")
     @Transactional
@@ -102,9 +109,7 @@ public class UserController {
             user.setAvatarImage(null);
         }
         users.saveAndFlush(user);
-        String managerName=user.getManagerId()==null ? null
-            : users.findById(user.getManagerId()).map(UserEntity::getDisplayName).orElse(null);
-        return ProfileResponse.from(user,managerName);
+        return profile(user);
     }
     public record ChangePasswordRequest(@NotBlank String currentPassword,
         @NotBlank @Size(min=6,max=72) String newPassword) {}
@@ -112,11 +117,11 @@ public class UserController {
     public record AvatarRequest(@NotBlank @Size(max=200000) String avatar) {}
     public record ProfileResponse(Long id,String username,String role,String displayName,Long managerId,String managerName,
         String avatar,String avatarImage,String phone,LocalDate birthDate,String gender,LocalDate hireDate,
-        String emergencyContact,String emergencyPhone,String address) {
-        static ProfileResponse from(UserEntity u,String managerName) {
+        String emergencyContact,String emergencyPhone,String address,String departmentName,String jobTitle,String responsibilities) {
+        static ProfileResponse from(UserEntity u,String managerName,CrmEmploymentProfiles.EmploymentDetails employment) {
             return new ProfileResponse(u.getId(),u.getUsername(),u.getRole().name(),u.getDisplayName(),u.getManagerId(),managerName,
                 u.getAvatar(),u.getAvatarImage(),u.getPhone(),u.getBirthDate(),u.getGender(),u.getHireDate(),
-                u.getEmergencyContact(),u.getEmergencyPhone(),u.getAddress());
+                u.getEmergencyContact(),u.getEmergencyPhone(),u.getAddress(),employment.departmentName(),employment.jobTitle(),employment.responsibilities());
         }
     }
     public record Organization(List<UserSummary> members,UserSummary manager,List<UserSummary> assignees) {}

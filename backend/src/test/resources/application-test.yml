@@ -11,6 +11,8 @@ spring:
     enabled: true
 
 pandora:
+  tasks:
+    expiry-delay-ms: 86400000
   jwt:
     secret: pandora-test-secret-must-be-long-enough-32b
     expire-hours: 1

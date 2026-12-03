@@ -24,7 +24,7 @@ import com.projectpandora.app.data.*
     val colors=MaterialTheme.colorScheme
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),
         contentPadding=PaddingValues(top=4.dp,bottom=28.dp)) {
-        item {BackdropTextButton(onClick={model.screen("day")}) {Text("← 返回公司")}}
+        item {SmallBackButton(onClick=model::backFromWorkspace)}
         if(canReview)item {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf("reviews" to "任务审核","messages" to "通知 · "+state.unreadCount).forEachIndexed {index,(key,label)->
@@ -76,9 +76,9 @@ import com.projectpandora.app.data.*
         } else {
             item {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).inkReadingSurface()) {
                         Text("消息列表",style=MaterialTheme.typography.titleMedium)
-                        Text("任务分配、变更和审批",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                        Text("任务、审批和服务交接",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                     }
                     ControlOutlinedButton(onClick=model::markAllNotificationsRead,enabled=!state.saving && !state.notificationReadBusy && state.unreadCount>0) {Text("全部已读")}
                 }
@@ -103,7 +103,7 @@ import com.projectpandora.app.data.*
 }
 
 @Composable private fun InboxHeading(title: String,count: Int) {
-    Row(Modifier.fillMaxWidth().padding(top=6.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().inkReadingSurface().padding(top=6.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
         Text(title,style=MaterialTheme.typography.titleMedium)
         Text(count.toString()+" 项",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }

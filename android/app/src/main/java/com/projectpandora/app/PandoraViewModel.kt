@@ -14,7 +14,7 @@ data class AppState(
     val labelError: String? = null, val labels: List<WorkLabel> = emptyList(),val taskReviewRecords: List<TaskReview> = emptyList(),val taskReviewRecordsReady: Boolean = false,val workspaceError: String? = null,
     val directory: List<DirectoryContact> = emptyList(), val directoryLoading: Boolean = false, val directoryError: String? = null,
     val contentLabels: List<ContentLabels> = emptyList(), val contentLabelError: String? = null,
-    val taskLabelFilter: WorkLabel? = null,
+    val taskLabelFilter: WorkLabel? = null, val workspaceReturnScreen: String = "day",
     val myProfile: MyProfile? = null,
     val session: Session? = null, val server: String = "", val username: String = "staff",
     val developmentPreview: Boolean = false,
@@ -27,6 +27,7 @@ data class AppState(
     val tasks: List<DispatchTask> = emptyList(), val taskLoading: Boolean = false,
     val reviews: List<DispatchTask> = emptyList(), val reviewsLoading: Boolean = false,
     val notifications: List<AppNotification> = emptyList(), val unreadCount: Long = 0, val notificationsLoading: Boolean = false, val notificationsReady: Boolean = false, val inboxTab: String? = null,
+    val notifiedCrmServiceId: Long? = null,
     val taskError: String? = null, val selectedTaskId: Long? = null,
     val selectedTaskDetail: DispatchTask? = null,val taskDetailLoading: Boolean = false,val taskDetailError: String? = null,
     val taskNote: TaskNoteState = TaskNoteState(),
@@ -43,6 +44,7 @@ data class AppState(
     val logError: String? = null, val logsLoaded: Boolean = false,val panelError: String? = null, val authError: String? = null,
     val editor: EditBuffer? = null, val editorError: String? = null,
     val screen: String = "home", val selectedDate: String = today().toString(), val calendarMode: String = "month",
+    val calendarRevision: Int = 0,
     val checkingIntegrity: Boolean = false, val integrityDate: String? = null, val integrityError: String? = null,
     val notice: String? = null
 )
@@ -383,18 +385,18 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         workspaceAction({result=api(it).deleteKeyword(it,taskId,id).message},"") {mutable.update {it.copy(notice=result)}}
     }
     fun saveLabel(id: Long?,name: String,color: String)=workspaceAction({api(it).saveLabel(it,id,name,color);Unit},"标签已保存")
-    fun archiveLabel(id: Long)=workspaceAction({api(it).archiveLabel(it,id);Unit},"标签已停用，历史记录保留原标签")
+    fun archiveLabel(id: Long)=workspaceAction({api(it).archiveLabel(it,id);Unit},"标签已删除，关联标签已清除")
     fun readNotification(message: AppNotification)=confirmNotificationsRead(setOf(message.id),false)
 
-    fun moveTaskDate(task: DispatchTask, dueAt: String, supplementalStart: String? = null) {
-        if(!canRescheduleTask(state.value,task))return
+    internal fun moveCalendarTask(taskId: Long, dueAt: String, supplementalStart: String? = null) {
+        if(state.value.saving)return
         val date=java.time.Instant.parse(dueAt).atZone(TaskDispatchValidation.zone).toLocalDate()
         if(state.value.developmentPreview) {
-            mutable.update {s->s.copy(tasks=s.tasks.map {if(it.id==task.id)it.copy(dueAt=dueAt,startAt=it.startAt ?: supplementalStart) else it},selectedDate=date.toString())}
+            mutable.update {s->s.copy(tasks=s.tasks.map {if(it.id==taskId)it.copy(dueAt=dueAt,startAt=it.startAt ?: supplementalStart) else it},selectedDate=date.toString())}
             return
         }
         val founder=state.value.session?.role=="FOUNDER"
-        workspaceAction({api(it).rescheduleTask(it,task.id,dueAt,supplementalStart);Unit},if(founder)"任务已改期" else "改期申请已提交，审批后生效") {
+        workspaceAction({api(it).rescheduleTask(it,taskId,dueAt,supplementalStart);Unit},if(founder)"任务已改期" else "改期申请已提交，审批后生效") {
             if(founder)selectDate(date.toString())
         }
     }
@@ -420,13 +422,29 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
     fun dismissDispatchDraftConflict() {mutable.update {it.copy(pendingDispatchTarget=null)}}
     fun replaceDispatchDraft() {state.value.pendingDispatchTarget?.let {editTaskDetails(it,true)}}
     fun loadProfile() {
-        val me=state.value.session ?: return
-        if(state.value.developmentPreview)return
+        val current = state.value
+        val me = current.session ?: return
+        if (current.developmentPreview || current.saving) return
+        val archive = current.screen == "archive"
         val gen=generation
+        if (archive) mutable.update { it.copy(profileLoading = true, profileError = null) }
         viewModelScope.launch {
-            try {val profile=withContext(Dispatchers.IO) {api(me).accountProfile(me)}
-                if(gen==generation)mutable.update {it.copy(myProfile=profile,profileError=null)}
-            } catch(e:Exception) {if(gen==generation)mutable.update {it.copy(profileError=message(e))}}
+            try {
+                if (archive) {
+                    val profile = withContext(Dispatchers.IO) { api(me).profile(me) }
+                    if (gen == generation) mutable.update {
+                        it.copy(profile = if (it.profile === current.profile && !it.saving) profile else it.profile,
+                            profileLoading = false, profileError = null)
+                    }
+                } else {
+                    val profile = withContext(Dispatchers.IO) { api(me).accountProfile(me) }
+                    if (gen == generation) mutable.update { it.copy(myProfile = profile, profileError = null) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (gen == generation) mutable.update { it.copy(profileLoading = false, profileError = message(e)) }
+            }
         }
     }
     fun changeAvatar(uri: android.net.Uri?) {
@@ -469,16 +487,17 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         if(tab in setOf("reviews","messages"))mutable.update {it.copy(inboxTab=tab)}
     }
     fun screen(destination: String) = navigate(destination)
+    fun backFromWorkspace() = navigate(state.value.workspaceReturnScreen)
     fun openTaskLabel(label: WorkLabel) = navigate("tasks",label)
     fun clearTaskLabelFilter() {mutable.update {it.copy(taskLabelFilter=null)}}
-    private fun navigate(destination: String,taskLabel: WorkLabel?=null) {
+    private fun navigate(destination: String,taskLabel: WorkLabel?=null,crmServiceId: Long?=null) {
         val name=when(destination) {"functions"->"day";"notifications"->"inbox";else->destination}
         if(state.value.saving || state.value.editor!=null)return
         taskSelectionGeneration++;taskDetailJob?.cancel();taskNoteJob?.cancel()
-        mutable.update {it.copy(screen=name,taskLabelFilter=taskLabel,inboxTab=if(destination=="notifications")"messages" else it.inboxTab,selectedTaskId=null,selectedTaskDetail=null,taskDetailLoading=false,taskDetailError=null,taskNote=TaskNoteState(),dispatchOpen=false,notice=null,viewRequestsOpen=false,selectedViewRequestId=null)}
-        if(name=="directory")loadDirectory()
+        mutable.update {it.copy(screen=name,selectedDate=if(name!=it.screen)today().toString() else it.selectedDate,workspaceReturnScreen=workspaceReturnScreen(it.screen,name,it.workspaceReturnScreen),taskLabelFilter=taskLabel,notifiedCrmServiceId=crmServiceId,inboxTab=if(destination=="notifications")"messages" else it.inboxTab,selectedTaskId=null,selectedTaskDetail=null,taskDetailLoading=false,taskDetailError=null,taskNote=TaskNoteState(),dispatchOpen=false,notice=null,viewRequestsOpen=false,selectedViewRequestId=null)}
+        if(name in listOf("directory","archive"))loadDirectory()
         if(name=="organization")loadOrganization()
-        if(name=="profile")loadProfile()
+        if(name in listOf("profile","archive"))loadProfile()
         if(name=="labels")loadWorkspaceExtras()
         if(name in listOf("home","tasks","day","profile","inbox"))refresh()
     }
@@ -546,6 +565,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
     fun loadDispatchMembers() {
         val me=state.value.session ?: return
         if(state.value.saving || state.value.developmentPreview || !AppRoles.canCreateTask(me.role))return
+        loadDirectory()
         dispatchJob?.cancel()
         val gen=generation
         mutable.update {it.copy(dispatchLoading=true,dispatchError=null,dispatchMembers=emptyList())}
@@ -643,7 +663,8 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
     fun closeTask() {
         if(state.value.saving)return
         taskSelectionGeneration++;taskDetailJob?.cancel();taskNoteJob?.cancel()
-        mutable.update {it.copy(screen=when(it.screen) {"directory","logs"->it.screen;else->"day"},taskLabelFilter=null,selectedTaskId=null,selectedTaskDetail=null,taskDetailLoading=false,taskDetailError=null,taskNote=TaskNoteState(),taskEditorError=null)}
+        mutable.update {it.copy(selectedTaskId=null,selectedTaskDetail=null,taskDetailLoading=false,taskDetailError=null,taskNote=TaskNoteState(),taskEditorError=null)}
+        if(state.value.screen=="day")refreshCalendar()
     }
     fun loadSelectedTaskDetail() {
         val me=state.value.session ?: return
@@ -896,9 +917,12 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         }
     }
     fun openNotification(n: AppNotification) {
-        if(state.value.session==null)return
+        if(state.value.session==null || state.value.saving || state.value.editor!=null)return
         val destination=notificationDestination(n)
         if(destination.taskId!=null)openTask(destination.taskId)
+        else if(destination.screen=="crm-service" && destination.referenceId!=null) {
+            navigate("crm-service",crmServiceId=destination.referenceId)
+        }
         else if(destination.screen=="organization") {
             screen("organization")
             mutable.update {it.copy(viewRequestsOpen=true,selectedViewRequestId=destination.referenceId)}
@@ -1037,7 +1061,28 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
             } catch(e: Exception) {if(gen==generation)failure(e,false)}
         }
     }
+    internal suspend fun calendarSummary(me: Session, from: java.time.LocalDate, to: java.time.LocalDate) =
+        calendarRead(me) { it.calendarSummary(me,from,to) }
+    internal suspend fun calendarAgenda(me: Session, date: java.time.LocalDate, page: Int) =
+        calendarRead(me) { it.calendarAgenda(me,date,page) }
+    private suspend fun <T> calendarRead(me: Session, read: (ApiClient)->T): T {
+        val gen=generation
+        try { return withContext(Dispatchers.IO) { read(api(me)) } }
+        catch(e:ApiException) {
+            if(e.status==401 && gen==generation && state.value.session==me)failure(e,false)
+            throw e
+        }
+    }
+    internal fun refreshCalendar() {
+        if(state.value.saving || state.value.developmentPreview)return
+        mutable.update {it.copy(calendarRevision=it.calendarRevision+1)}
+    }
     fun refresh() {
+        val current=state.value
+        if(current.screen=="day" && current.selectedTaskId==null && !current.dispatchOpen) {
+            refreshCalendar()
+            return
+        }
         loadSelectedTaskDetail()
         loadWorkspaceExtras()
         if(state.value.developmentPreview)return
@@ -1141,4 +1186,11 @@ internal fun canRescheduleTask(state: AppState,task: DispatchTask): Boolean {
     val user=state.session ?: return false
     return !state.saving && taskDate(task)!=null && taskCanReportProgress(task,state.taskReviewRecords) &&
         (state.developmentPreview || user.role=="FOUNDER" || task.createdBy==user.userId || task.isResponsible(user.userId))
+}
+
+internal fun workspaceReturnScreen(current: String,destination: String,previous: String): String {
+    val origins=setOf("home","logs","profile","day")
+    return if(destination !in setOf("inbox","organization"))"day"
+        else if(current in origins)current
+        else if(current in setOf("inbox","organization") && previous in origins)previous else "day"
 }
