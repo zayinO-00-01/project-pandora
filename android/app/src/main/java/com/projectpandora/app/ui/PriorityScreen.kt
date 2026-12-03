@@ -102,16 +102,16 @@ import com.projectpandora.app.data.*
         )
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=24.dp).then(dragModifier),state=listState,userScrollEnabled=draggedId==null,verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=32.dp)) {
-        item {ControlTextButton(onClick={back()},contentPadding=PaddingValues(0.dp)) {Text(if(editing || selected!=null)"返回事项" else "返回首页")}}
+        item {SmallBackButton(onClick={back()})}
         item {ScreenHeading(if(editing)if(selected==null)"新增个人事项" else "编辑个人事项" else if(selected!=null)"事项详情" else if(company)"事件纪" else "个人十大事",
             if(examples)"示例预览 · 非公司发布内容" else if(company)"公司重点由 Web 管理端维护，安卓只读。" else "按优先级安排十件重要的事。")}
-        item {Text(if(examples)"仅用于查看卡面效果，不会提交到服务器。" else if(company)"公司原文只读；我的备注保存后可跨设备查看。" else "修改保留在本机，点击同步保存后可跨设备查看。",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.secondary)}
+        item {Text(if(examples)"仅用于查看卡面效果，不会提交到服务器。" else if(company)"公司原文只读；我的备注保存后可跨设备查看。" else "修改保留在本机，点击同步保存后可跨设备查看。",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.secondary,modifier=Modifier.inkReadingSurface())}
         if(!examples && !company) {
             if(state.personalLoading)item {LinearProgressIndicator(Modifier.fillMaxWidth())}
             state.personalError?.let {item {Hint(it,true,onRetry=model::refresh,retryEnabled=!state.saving)}}
             if(state.personal.dirty && !editing)item {
                 Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    Text(if(state.personal.conflictRevision!=null)"其他设备已有更新，你的修改仍保留。" else "有待同步修改",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary)
+                    Text(if(state.personal.conflictRevision!=null)"其他设备已有更新，你的修改仍保留。" else "有待同步修改",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary,modifier=Modifier.inkReadingSurface())
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         if(state.personal.conflictRevision==null)ControlButton(onClick={model.syncPersonalPriorities()},enabled=editable) {Text(if(state.saving)"同步中…" else "同步保存")}
                         else ControlButton(onClick={resolution="overwrite"},enabled=editable) {Text("确认覆盖")}
@@ -128,16 +128,16 @@ import com.projectpandora.app.data.*
             if(state.localPriorities.remarks.isNotEmpty())item {ControlTextButton(onClick=model::importLegacyCompanyNotes,enabled=!state.saving) {Text("导入旧版本机备注")}}
         }
         if(editing) {
-            item {OutlinedTextField(title,{title=it.take(120)},label={Text("事项名称")},singleLine=true,modifier=Modifier.fillMaxWidth(),supportingText={Text("${title.length}/120")})}
-            item {OutlinedTextField(detail,{detail=it.take(2000)},label={Text("目标与工作安排")},minLines=6,modifier=Modifier.fillMaxWidth(),supportingText={Text("${detail.length}/2000")})}
+            item {OutlinedTextField(title,{title=it.take(120)},label={Text("事项名称")},singleLine=true,modifier=Modifier.fillMaxWidth(),supportingText={Text(modifier=Modifier.inkReadingSurface(),text="${title.length}/120")},colors=inkFieldColors())}
+            item {OutlinedTextField(detail,{detail=it.take(2000)},label={Text("目标与工作安排")},minLines=6,modifier=Modifier.fillMaxWidth(),supportingText={Text(modifier=Modifier.inkReadingSurface(),text="${detail.length}/2000")},colors=inkFieldColors())}
             item {ControlButton(onClick={if(model.savePersonalPriority(selectedId,title,detail)) {model.syncPersonalPriorities();editing=false;selectedId=null}},enabled=editable && title.isNotBlank() && (selected!=null || entries.size<10),modifier=Modifier.fillMaxWidth()) {Text(if(state.developmentPreview)"保存预览内容" else "保存并同步")}}
         } else if(selected!=null) {
-            item {Text(selected.title,style=MaterialTheme.typography.titleLarge)}
-            item {Text(selected.detail?.takeIf {it.isNotBlank()} ?: "暂无详细安排",style=MaterialTheme.typography.bodyLarge)}
+            item {Text(selected.title,style=MaterialTheme.typography.titleLarge,modifier=Modifier.inkReadingSurface())}
+            item {Text(selected.detail?.takeIf {it.isNotBlank()} ?: "暂无详细安排",style=MaterialTheme.typography.bodyLarge,modifier=Modifier.inkReadingSurface())}
             if(company && !examples) {
-                item {HorizontalDivider();OutlinedTextField(note,{model.changeCompanyNote(selected.id,it.take(2000))},enabled=!state.saving,label={Text("我的备注")},minLines=4,modifier=Modifier.fillMaxWidth())}
+                item {HorizontalDivider();OutlinedTextField(note,{model.changeCompanyNote(selected.id,it.take(2000))},enabled=!state.saving,label={Text("我的备注")},minLines=4,modifier=Modifier.fillMaxWidth(),colors=inkFieldColors())}
                 item {ControlButton(onClick={model.saveCompanyRemark(selected.id,note)},enabled=!state.saving,modifier=Modifier.fillMaxWidth()) {Text(if(state.saving)"保存中…" else "保存备注")}}
-                if(state.companyNoteDrafts.containsKey(selected.id))item {Text("备注有待保存的输入",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary)}
+                if(state.companyNoteDrafts.containsKey(selected.id))item {Text("备注有待保存的输入",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary,modifier=Modifier.inkReadingSurface())}
             } else if(!company) {
                 item {Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                     ControlButton(onClick={if(model.beginPersonalPriorityEdit(state.personal.revision)) {title=selected.title;detail=selected.detail.orEmpty();editing=true}},enabled=editable) {Text("编辑事项")}
@@ -146,10 +146,10 @@ import com.projectpandora.app.data.*
             }
         } else {
             item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text("${entries.size} / 10 项",style=MaterialTheme.typography.labelMedium,modifier=Modifier.padding(vertical=12.dp))
+                Text("${entries.size} / 10 项",style=MaterialTheme.typography.labelMedium,modifier=Modifier.inkReadingSurface().padding(vertical=12.dp))
                 if(!company)ControlTextButton(onClick={if(model.beginPersonalPriorityEdit(state.personal.revision)) {selectedId=null;title="";detail="";editing=true}},enabled=editable && entries.size<10) {Text("新增事项")}
             }}
-            if(!company && entries.size>1)item {Text("长按事项或右侧拖动柄，上下拖动调整顺序",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+            if(!company && entries.size>1)item {Text("长按事项或右侧拖动柄，上下拖动调整顺序",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())}
             if(company && !examples)state.panelError?.let {item {Hint("公司事项读取失败：$it",true,onRetry={model.refresh()})}}
             if(entries.isEmpty() && !state.personalLoading && (company || state.personalError==null))item {EmptyCard(if(company)"暂未发布公司事项" else "安排第一件重要的事",if(company)"发布后可在这里阅读公司原文并记录个人备注。" else "点击新增事项，写下目标与工作安排。")}
             if(company)itemsIndexed(entries.chunked(2),key={_,row->"company-${row.first().id}"}) {rowIndex,row->
@@ -182,5 +182,5 @@ import com.projectpandora.app.data.*
             }
         }
     }
-    if(deleting && selected!=null)AlertDialog(modifier=Modifier.panelOutline(MaterialTheme.shapes.extraLarge),onDismissRequest={deleting=false},title={Text("删除这件事项？")},text={Text(selected.title)},confirmButton={ControlTextButton(onClick={model.deletePersonalPriority(selected.id);model.syncPersonalPriorities();selectedId=null;deleting=false}) {Text("删除")}},dismissButton={ControlTextButton(onClick={deleting=false}) {Text("取消")}})
+    if(deleting && selected!=null)AlertDialog(modifier=Modifier.panelOutline(MaterialTheme.shapes.extraLarge),onDismissRequest={deleting=false},title={Text("删除这件事项？")},text={Text(selected.title,modifier=Modifier.inkReadingSurface())},confirmButton={ControlTextButton(onClick={model.deletePersonalPriority(selected.id);model.syncPersonalPriorities();selectedId=null;deleting=false}) {Text("删除")}},dismissButton={ControlTextButton(onClick={deleting=false}) {Text("取消")}})
 }

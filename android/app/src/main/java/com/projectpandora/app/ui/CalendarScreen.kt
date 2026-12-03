@@ -57,12 +57,13 @@ private data class CalendarScheduleRequest(val task: DispatchTask,val target: Lo
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density=LocalDensity.current.density
-        val weekHeight=84f
+        val weekHeight=64f*LocalDensity.current.fontScale.coerceAtLeast(1f)
         val weekCount=(selected.withDayOfMonth(1).dayOfWeek.value%7+selected.lengthOfMonth()+6)/7
-        val monthHeight=weekHeight*weekCount
-        val expandedHeight=maxOf(monthHeight+48f,maxHeight.value-164f)
+        val availableGrid=(maxHeight.value-240f).coerceAtLeast(48f*weekCount)
+        val monthHeight=minOf(weekHeight*weekCount,availableGrid)
+        val expandedHeight=availableGrid
         val currentSize=if(mode=="week")"week" else if(expanded)"expanded" else "normal"
-        fun heightOf(size: String)=when(size) {"week"->weekHeight;"expanded"->expandedHeight;else->monthHeight}
+        fun heightOf(size: String)=when(size) {"week"->monthHeight/weekCount;"expanded"->expandedHeight;else->monthHeight}
         var heightTarget by remember {mutableFloatStateOf(heightOf(currentSize))}
         var dragging by remember {mutableStateOf(false)}
         var distance by remember {mutableFloatStateOf(0f)}
@@ -91,7 +92,7 @@ private data class CalendarScheduleRequest(val task: DispatchTask,val target: Lo
         }
         val resize by rememberUpdatedState<(Float)->Unit> { delta->
             distance+=delta
-            val minimum=if(currentSize=="expanded")monthHeight else weekHeight
+            val minimum=if(currentSize=="expanded")monthHeight else monthHeight/weekCount
             val maximum=if(currentSize=="week")monthHeight else expandedHeight
             heightTarget=(heightTarget+delta/density).coerceIn(minimum,maximum)
         }
@@ -116,8 +117,8 @@ private data class CalendarScheduleRequest(val task: DispatchTask,val target: Lo
         CalendarDragLayer(itemDrag) {
         LazyColumn(Modifier.fillMaxSize().nestedScroll(calendarScroll).padding(horizontal=16.dp),state=listState,verticalArrangement=Arrangement.spacedBy(4.dp),contentPadding=PaddingValues(bottom=32.dp)) {
             item(key="company-calendar") {
-                WorkspaceCalendar(selected,onDate={model.selectDate(it.toString())},mode=mode,
-                    onMode={expanded=false;model.calendarMode(it)},gridHeight=height.dp,
+                WorkspaceCalendar(selected,resetOnEnter=true,onDate={model.selectDate(it.toString())},mode=mode,
+                    onMode={expanded=false;model.calendarMode(it)},gridHeight=height.dp,monthGridHeight=monthHeight.dp,
                     onResizeToggle={applySize(if(currentSize=="normal")"week" else "normal")},drag=itemDrag) {date->
                     val tasks=tasksByDay[date].orEmpty()
                     tasks.take(if(tasks.size>2)1 else 2).forEach {task->
@@ -143,7 +144,7 @@ private data class CalendarScheduleRequest(val task: DispatchTask,val target: Lo
         val agendaDates=listOf(selected)
         agendaDates.forEach {agendaDate->
             val tasks=tasksByDay[agendaDate].orEmpty()
-            item {Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface.copy(alpha=0.96f),MaterialTheme.shapes.medium).panelOutline().padding(12.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            item {Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,MaterialTheme.shapes.medium).panelOutline().padding(12.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("${agendaDate.monthValue} 月 ${agendaDate.dayOfMonth} 日 · 周${listOf("一","二","三","四","五","六","日")[agendaDate.dayOfWeek.value-1]}",style=MaterialTheme.typography.titleMedium)
                     holidayLabel(agendaDate)?.let {Text(it,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)}
@@ -152,7 +153,7 @@ private data class CalendarScheduleRequest(val task: DispatchTask,val target: Lo
                 ControlTextButton(onClick={showHelp=true}) {Text("说明",style=MaterialTheme.typography.labelMedium)}
             }}
             if(tasks.isEmpty() && !state.taskLoading && state.taskError==null)item {
-                if(mode=="week")Text("暂无安排",modifier=Modifier.padding(horizontal=12.dp,vertical=8.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(mode=="week")Text("暂无安排",modifier=Modifier.inkReadingSurface().padding(horizontal=12.dp,vertical=8.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 else Column(Modifier.fillMaxWidth().padding(vertical=24.dp)) {
                     Text("这一天暂无任务",style=MaterialTheme.typography.titleLarge.copy(fontWeight=androidx.compose.ui.text.font.FontWeight.Medium))
                     Spacer(Modifier.height(8.dp))
@@ -168,7 +169,6 @@ private data class CalendarScheduleRequest(val task: DispatchTask,val target: Lo
                 }
             }
         }
-        item {CompanyWorkLinks(state,model)}
     }
     }
     }
@@ -236,7 +236,7 @@ private data class CalendarScheduleRequest(val task: DispatchTask,val target: Lo
 }
 
 @Composable private fun AgendaEntry(task: DispatchTask,state: AppState,enabled: Boolean,modifier: Modifier=Modifier,onMove: (() -> Unit)?=null,onLabel: (WorkLabel)->Unit,onClick: ()->Unit) {
-    val background=MaterialTheme.colorScheme.surface.copy(alpha=0.96f)
+    val background=MaterialTheme.colorScheme.surface
     val foreground=MaterialTheme.colorScheme.onSurface
     Surface(color=background,contentColor=foreground,shape=MaterialTheme.shapes.medium,modifier=modifier.fillMaxWidth().panelOutline()) {
         Row(Modifier.padding(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {

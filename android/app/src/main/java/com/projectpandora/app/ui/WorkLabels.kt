@@ -1,6 +1,17 @@
 package com.projectpandora.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -63,7 +74,7 @@ fun labelTextColor(label: WorkLabel?): Color {
 
 @Composable internal fun CalendarOverflow(count: Int,onClick: ()->Unit) {
     if(count<=0)return
-    Text("+$count",modifier=Modifier.fillMaxWidth().clickable(onClickLabel="查看当天另外 $count 项",onClick=onClick)
+    Text("+$count",modifier=Modifier.fillMaxWidth().inkReadingSurface().clickable(onClickLabel="查看当天另外 $count 项",onClick=onClick)
         .padding(horizontal=3.dp),color=MaterialTheme.colorScheme.secondary,
         style=MaterialTheme.typography.labelSmall.copy(fontSize=10.sp,lineHeight=14.sp))
 }
@@ -81,20 +92,85 @@ fun contentTags(state: com.projectpandora.app.AppState,kind: String,id: Long,fal
 @Composable fun LabelLines(labels: List<WorkLabel>,modifier: Modifier=Modifier) {
     FlowRow(modifier,horizontalArrangement=Arrangement.spacedBy(4.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {labels.distinctBy {it.id}.forEach {label->Box(Modifier.size(width=20.dp,height=3.dp).background(labelColor(label),MaterialTheme.shapes.small).semantics {contentDescription="标签：${label.name}"})}}
 }
-@Composable fun MultiLabelPicker(labels: List<WorkLabel>,selected: List<Long>,enabled: Boolean,onChange: (List<Long>)->Unit) {
+internal fun toggleLabelSelection(ids: List<Long>,id: Long): List<Long> =
+    if(id in ids)ids-id else if(ids.size<12)ids+id else ids
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable fun MultiLabelPicker(labels: List<WorkLabel>,selected: List<Long>,enabled: Boolean,historical: List<WorkLabel> = emptyList(),onChange: (List<Long>)->Unit) {
     var open by remember {mutableStateOf(false)}
-    Column {
-        ControlOutlinedButton(onClick={open=true},enabled=enabled,modifier=Modifier.fillMaxWidth()) {Text("选择标签 · 已选 ${selected.size} 个")}
-        val labelsById=labels.associateBy {it.id}
-        val selectedLabels=selected.map {id->labelsById[id] ?: WorkLabel(id,"已停用标签","#D0D5D5",active=false)}
-        CompactLabelRow(selectedLabels,Modifier.padding(top=6.dp),compact=true)
+    val feedback=LocalControlFeedback.current
+    var pending by remember {mutableStateOf<List<Long>>(emptyList())}
+    var query by remember {mutableStateOf("")}
+    val configuration=LocalConfiguration.current
+    val tileHeight=64.dp*maxOf(1f,configuration.fontScale)
+    val sheetMaxHeight=configuration.screenHeightDp.dp*.85f
+    fun resolved(ids: List<Long>)=resolveSelectedLabels(labels,historical,ids)
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().inkReadingSurface(),verticalAlignment=Alignment.CenterVertically) {
+            Text("标签 · 已选 ${selected.size} 个",style=MaterialTheme.typography.labelLarge,modifier=Modifier.weight(1f))
+            ControlTextButton(onClick={pending=selected.distinct();query="";open=true},enabled=enabled,
+                modifier=Modifier.size(36.dp),contentPadding=PaddingValues(0.dp)) {
+                Text("+",modifier=Modifier.semantics {contentDescription="选择标签"},style=MaterialTheme.typography.titleLarge)
+            }
+        }
+        CompactLabelRow(resolved(selected),compact=true)
     }
-    if(open)AlertDialog(containerColor=MaterialTheme.colorScheme.surface,onDismissRequest={open=false},title={Text("选择标签（可多选）")},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())) {
-        if(labels.isEmpty())Text("暂无可选标签，请由创始人维护。")
-        labels.forEach {label->Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {Checkbox(checked=label.id in selected,enabled=enabled && (label.id in selected || selected.size<12),onCheckedChange={yes->onChange(if(yes)selected+label.id else selected-label.id)});Box(Modifier.padding(end=8.dp).size(width=5.dp,height=20.dp).background(labelColor(label),MaterialTheme.shapes.small));Text(label.name)}}
-        val inactive=selected.filter {id->labels.none {it.id==id}}
-        if(inactive.isNotEmpty())ControlTextButton(onClick={onChange(selected-inactive.toSet())},enabled=enabled) {Text("移除已停用的标签（${inactive.size}）")}
-    }},confirmButton={ControlTextButton(onClick={open=false}) {Text("完成")}})
+    if(open)ModalBottomSheet(onDismissRequest={open=false},containerColor=MaterialTheme.colorScheme.surface,
+        sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+        Column(Modifier.fillMaxWidth().heightIn(max=sheetMaxHeight).imePadding().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("选择标签",style=MaterialTheme.typography.titleLarge)
+                    Text("可多选 · 最多12个",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick={open=false},modifier=Modifier.semantics {contentDescription="关闭标签选择"}) {Text("×",style=MaterialTheme.typography.titleLarge)}
+            }
+            OutlinedTextField(value=query,onValueChange={query=it},placeholder={Text("搜索标签")},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.small,colors=OutlinedTextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface,unfocusedContainerColor=MaterialTheme.colorScheme.surface,disabledContainerColor=MaterialTheme.colorScheme.surface,unfocusedBorderColor=MaterialTheme.colorScheme.onSurface.copy(alpha=.25f),focusedBorderColor=MaterialTheme.colorScheme.secondary))
+            val visible=labels.distinctBy {it.id}.filter {it.active && it.name.contains(query.trim(),true)}
+            if(visible.isEmpty())Text(if(labels.isEmpty())"暂无可选标签，请由创始人维护。" else "未找到匹配标签",style=MaterialTheme.typography.bodySmall)
+            val rows=((visible.size+2)/3).coerceAtLeast(1)
+            LazyVerticalGrid(columns=GridCells.Fixed(3),modifier=Modifier.weight(1f,fill=false).heightIn(max=tileHeight*rows+8.dp*rows),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(vertical=4.dp)) {
+                items(visible,key={it.id}) {label->
+                    val chosen=label.id in pending
+                    val canToggle=enabled && (chosen || pending.size<12)
+                    Surface(shape=MaterialTheme.shapes.medium,
+                        color=if(chosen)MaterialTheme.colorScheme.secondary.copy(alpha=.08f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
+                        border=BorderStroke(if(chosen)2.dp else 1.dp,if(chosen)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface.copy(alpha=.15f)),
+                        modifier=Modifier.toggleable(value=chosen,enabled=canToggle,role=Role.Checkbox,onValueChange={pending=toggleLabelSelection(pending,label.id)})) {
+                        Box(Modifier.fillMaxWidth().height(tileHeight),contentAlignment=Alignment.Center) {
+                            Surface(color=labelColor(label),shape=MaterialTheme.shapes.small,modifier=Modifier.padding(horizontal=12.dp,vertical=14.dp)) {
+                                Text(label.name,color=labelTextColor(label),style=MaterialTheme.typography.labelMedium,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=6.dp,vertical=4.dp))
+                            }
+                            if(chosen)Surface(color=MaterialTheme.colorScheme.secondary,contentColor=MaterialTheme.colorScheme.onSecondary,shape=CircleShape,
+                                modifier=Modifier.align(Alignment.TopEnd).padding(4.dp).size(14.dp)) {
+                                Box(contentAlignment=Alignment.Center) {Text("✓",style=MaterialTheme.typography.labelSmall.copy(fontSize=10.sp))}
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color=MaterialTheme.colorScheme.onSurface.copy(alpha=.12f))
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text("已选 ${pending.size} 个",style=MaterialTheme.typography.titleSmall,modifier=Modifier.weight(1f))
+                ControlTextButton(onClick={pending=emptyList()},enabled=enabled && pending.isNotEmpty()) {Text("清空")}
+            }
+            if(pending.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                resolved(pending).forEach {label->
+                    Surface(onClick={pending=pending-label.id},enabled=enabled,color=labelColor(label),contentColor=labelTextColor(label),shape=MaterialTheme.shapes.small,
+                        modifier=Modifier.semantics {contentDescription="移除${label.name}"}) {
+                        Row(Modifier.heightIn(min=48.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Text(label.name,style=MaterialTheme.typography.labelMedium);Text("×")
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(bottom=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                ControlTextButton(onClick={open=false}) {Text("取消")}
+                Spacer(Modifier.weight(1f))
+                Button(onClick={feedback();onChange(pending);open=false},enabled=enabled,modifier=Modifier.heightIn(min=48.dp),shape=MaterialTheme.shapes.small,colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.secondary,contentColor=MaterialTheme.colorScheme.onSecondary)) {Text("完成（${pending.size}）")}
+            }
+        }
+    }
 }
 
 @Composable internal fun CalendarItemChip(title: String,tags: List<WorkLabel>,modifier: Modifier=Modifier) {
@@ -108,4 +184,9 @@ fun contentTags(state: com.projectpandora.app.AppState,kind: String,id: Long,fal
             color=main?.let(::labelTextColor) ?: MaterialTheme.colorScheme.onSurfaceVariant)
         tags.drop(1).forEach {tag->Box(Modifier.padding(end=1.dp).size(width=2.dp,height=10.dp).background(labelColor(tag)))}
     }
+}
+
+internal fun resolveSelectedLabels(active: List<WorkLabel>,historical: List<WorkLabel>,ids: List<Long>): List<WorkLabel> {
+    val known=(historical+active).associateBy {it.id}
+    return ids.map {known[it] ?: WorkLabel(it,"已停用标签","#D0D5D5",active=false)}
 }
