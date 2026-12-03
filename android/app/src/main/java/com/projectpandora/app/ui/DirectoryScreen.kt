@@ -8,12 +8,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -32,6 +36,7 @@ import java.time.LocalDate
     var stars by remember(key) {mutableStateOf(prefs.getStringSet(key,emptySet()).orEmpty().toSet())}
     var query by rememberSaveable(me.userId) {mutableStateOf("")}
     var section by rememberSaveable(me.userId) {mutableStateOf("home")}
+    var collapsedDepartments by rememberSaveable(key) { mutableStateOf(arrayListOf<String>()) }
     var selectedId by rememberSaveable(me.userId) {mutableStateOf<Long?>(null)}
     val selected=state.directory.firstOrNull {it.id==selectedId}
     val listState=rememberLazyListState()
@@ -127,7 +132,7 @@ import java.time.LocalDate
                         item {Text("任务月历 · ${state.memberTasks.size} 项",style=MaterialTheme.typography.titleMedium,modifier=Modifier.inkReadingSurface())}
                         val tasksByDay=orderedTasks(state.memberTasks).groupBy {taskDate(it)}
                         val workDay=LocalDate.parse(calendarDate)
-                        item {WorkspaceCalendar(workDay,resetOnEnter=true,onDate={calendarDate=it.toString()}) {date->
+                        item {WorkspaceCalendar(workDay,onDate={calendarDate=it.toString()}) {date->
                             val tasks=tasksByDay[date].orEmpty()
                             tasks.take(if(tasks.size>2)1 else 2).forEach {task->
                                 CalendarItemChip(task.title,contentTags(state,"task",task.id,task.label),Modifier.clickable(enabled=!state.saving) {calendarDate=date.toString();model.openTask(task.id)})
@@ -162,8 +167,36 @@ import java.time.LocalDate
                 people.groupBy {person->person.departmentId to (person.departmentName ?: if(person.role=="FOUNDER")"公司负责人" else "未分配部门")}.forEach {entry->
                     val group=entry.key.second
                     val members=entry.value
-                    item {Text("$group · ${members.size} 人",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.secondary,modifier=Modifier.inkReadingSurface().padding(top=8.dp))}
-                    items(members,key={it.id}) {person->Surface(onClick={selectedId=person.id},color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth()) {
+                    val departmentKey = entry.key.first?.let { "department:$it" } ?: "group:$group"
+                    val expanded = query.isNotBlank() || departmentKey !in collapsedDepartments
+                    item(key = departmentKey) {
+                        if (query.isNotBlank()) {
+                            Text("$group · ${members.size} 人", modifier = Modifier.inkReadingSurface())
+                        } else {
+                            Surface(
+                                onClick = {
+                                    collapsedDepartments = ArrayList(
+                                        if (expanded) collapsedDepartments + departmentKey
+                                        else collapsedDepartments - departmentKey
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth().semantics {
+                                    stateDescription = if (expanded) "已展开" else "已折叠"
+                                },
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Row(
+                                    Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("$group · ${members.size} 人", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                                    Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null)
+                                }
+                            }
+                        }
+                    }
+                    if (expanded) items(members,key={it.id}) {person->Surface(onClick={selectedId=person.id},color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                             ContactAvatar(person,42)
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {

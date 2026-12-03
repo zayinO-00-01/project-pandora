@@ -25,7 +25,7 @@ import java.time.LocalDate
     val logs=remember(state.logs,state.session?.userId) {
         state.logs.filter {it.userId==state.session?.userId}.sortedByDescending {it.updatedAt}
     }
-    WorkspaceCalendar(selected,resetOnEnter=true,onDate={model.selectDate(it.toString())}) {date->
+    WorkspaceCalendar(selected,onDate={model.selectDate(it.toString())}) {date->
         val entries=logs.filter {it.covers(date.toString())}
         val shown=if(entries.size>2)1 else 2
         entries.take(shown).forEach {log->

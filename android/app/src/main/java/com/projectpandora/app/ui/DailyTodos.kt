@@ -203,6 +203,9 @@ private data class TodoConflict(val original: DailyTodo,val proposed: DailyTodo,
             labelIds=chosen,labels=chosen.mapNotNull(availableLabels.associateBy {it.id}::get))
         val valid=proposed.hasValidSchedule()
         AlertDialog(
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            modifier = Modifier.panelOutline(MaterialTheme.shapes.extraLarge),
             onDismissRequest={if(!busy)editing=null},
             title={Text(if(creating)"添加个人事项" else "编辑个人事项")},
             text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
