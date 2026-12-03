@@ -54,10 +54,6 @@ import com.projectpandora.app.data.*
                 ArchiveField("紧急联系人",profileContactName(profile.emergencyContact))
                 ArchiveField("紧急电话",profile.emergencyPhone)
                 ArchiveField("联系地址",profileAddress(profile.address))
-                HorizontalDivider()
-                Text("档案材料",style=MaterialTheme.typography.titleMedium)
-                Text("合同材料 · 待开放",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("仅显示当前账号获准查看的资料。",style=MaterialTheme.typography.bodySmall)
             }
         }
     }

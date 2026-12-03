@@ -422,13 +422,29 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
     fun dismissDispatchDraftConflict() {mutable.update {it.copy(pendingDispatchTarget=null)}}
     fun replaceDispatchDraft() {state.value.pendingDispatchTarget?.let {editTaskDetails(it,true)}}
     fun loadProfile() {
-        val me=state.value.session ?: return
-        if(state.value.developmentPreview)return
+        val current = state.value
+        val me = current.session ?: return
+        if (current.developmentPreview || current.saving) return
+        val archive = current.screen == "archive"
         val gen=generation
+        if (archive) mutable.update { it.copy(profileLoading = true, profileError = null) }
         viewModelScope.launch {
-            try {val profile=withContext(Dispatchers.IO) {api(me).accountProfile(me)}
-                if(gen==generation)mutable.update {it.copy(myProfile=profile,profileError=null)}
-            } catch(e:Exception) {if(gen==generation)mutable.update {it.copy(profileError=message(e))}}
+            try {
+                if (archive) {
+                    val profile = withContext(Dispatchers.IO) { api(me).profile(me) }
+                    if (gen == generation) mutable.update {
+                        it.copy(profile = if (it.profile === current.profile && !it.saving) profile else it.profile,
+                            profileLoading = false, profileError = null)
+                    }
+                } else {
+                    val profile = withContext(Dispatchers.IO) { api(me).accountProfile(me) }
+                    if (gen == generation) mutable.update { it.copy(myProfile = profile, profileError = null) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (gen == generation) mutable.update { it.copy(profileLoading = false, profileError = message(e)) }
+            }
         }
     }
     fun changeAvatar(uri: android.net.Uri?) {
