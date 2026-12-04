@@ -32,7 +32,9 @@ import com.projectpandora.app.data.*
                 }
                 HorizontalDivider()
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-                    ContactAvatar(assigneeAvatarContact(UserSummary(profile.id,profile.username,profile.displayName,profile.role),state),56)
+                    val ownAvatar = state.myProfile?.takeIf { it.id == profile.id }?.avatarData
+                    ContactAvatar(DirectoryContact(profile.id, profile.username, profile.displayName, profile.role,
+                        profile.managerId, profile.managerName, profile.phone, profile.avatar, ownAvatar ?: profile.avatarImage), 56)
                     Column {
                         Text(profile.displayName ?: profile.username,style=MaterialTheme.typography.titleLarge)
                         Text(AppRoles.label(profile.role),color=MaterialTheme.colorScheme.secondary)
