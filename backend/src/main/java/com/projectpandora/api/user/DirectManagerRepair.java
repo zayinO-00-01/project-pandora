@@ -10,7 +10,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class DirectManagerRepair implements ApplicationRunner {
     private final OrganizationGuard guard;
     public DirectManagerRepair(OrganizationGuard guard){this.guard=guard;}
-    @Override @Transactional public void run(ApplicationArguments args){repair(guard.lock());}
+    @Override @Transactional public void run(ApplicationArguments args){
+        if (args != null && args.containsOption("seed-phase2-demo")) return;
+        repair(guard.lock());
+    }
     static void repair(List<UserEntity> users) {
         var byId=new HashMap<Long,UserEntity>();users.forEach(u->byId.put(u.getId(),u));
         var founders=users.stream().filter(u->u.getRole()==Role.FOUNDER && !u.isDisabled()).toList();

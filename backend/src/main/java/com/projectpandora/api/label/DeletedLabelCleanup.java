@@ -13,7 +13,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class DeletedLabelCleanup implements ApplicationRunner {
     private final JdbcTemplate db;private final ObjectMapper json;private final OrganizationGuard guard;
     public DeletedLabelCleanup(JdbcTemplate db,ObjectMapper json,OrganizationGuard guard){this.db=db;this.json=json;this.guard=guard;}
-    @Override @Transactional public void run(ApplicationArguments args){guard.lock();clearReferences();}
+    @Override @Transactional public void run(ApplicationArguments args){
+        if (args != null && args.containsOption("seed-phase2-demo")) return;
+        guard.lock();
+        clearReferences();
+    }
     @Transactional public void clearReferences() {
         var removed=new HashSet<>(db.queryForList("select id from work_labels where active=false",Long.class));
         if(removed.isEmpty())return;
