@@ -113,7 +113,7 @@ private data class CalendarScheduleRequest(val task: CalendarTaskPreview,val tar
     val agendaTotal=if(state.developmentPreview)demoAgenda.size.toLong() else agenda?.total
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density=LocalDensity.current.density
-        val weekHeight=64f*LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val weekHeight=84f*LocalDensity.current.fontScale.coerceAtLeast(1f)
         val weekCount=(selected.withDayOfMonth(1).dayOfWeek.value%7+selected.lengthOfMonth()+6)/7
         val availableGrid=(maxHeight.value-240f).coerceAtLeast(48f*weekCount)
         val monthHeight=minOf(weekHeight*weekCount,availableGrid)
@@ -233,6 +233,7 @@ private data class CalendarScheduleRequest(val task: CalendarTaskPreview,val tar
         item(key="calendar-agenda-status") {
             CalendarPageStatus(agendaLoading,agendaError,agenda?.nextPage!=null,::retryAgenda,::nextPage)
         }
+        item { CompanyWorkLinks(state,model) }
     }
     }
     }

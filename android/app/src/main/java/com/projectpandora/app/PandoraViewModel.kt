@@ -385,7 +385,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         workspaceAction({result=api(it).deleteKeyword(it,taskId,id).message},"") {mutable.update {it.copy(notice=result)}}
     }
     fun saveLabel(id: Long?,name: String,color: String)=workspaceAction({api(it).saveLabel(it,id,name,color);Unit},"标签已保存")
-    fun archiveLabel(id: Long)=workspaceAction({api(it).archiveLabel(it,id);Unit},"标签已删除，关联标签已清除")
+    fun archiveLabel(id: Long)=workspaceAction({api(it).archiveLabel(it,id);Unit},"标签已停用，历史记录保留原标签")
     fun readNotification(message: AppNotification)=confirmNotificationsRead(setOf(message.id),false)
 
     internal fun moveCalendarTask(taskId: Long, dueAt: String, supplementalStart: String? = null) {

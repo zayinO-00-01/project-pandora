@@ -119,31 +119,4 @@ String token(String name)throws Exception{return TaskPolicyTestSupport.token(mvc
      .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].contentId").value(submitted))
      .andExpect(jsonPath("$[0].labels.length()").value(1));
 }
-
-@Test void deletingLabelClearsTaskAndLogReferencesButKeepsOtherLabelsAndRecords()throws Exception {
- db.update("insert into work_labels(name,color,active) values('RemoveMe','#ABCDEF',true),('KeepMe','#123456',true)");
- long removed=db.queryForObject("select id from work_labels where name='RemoveMe'",Long.class);
- long kept=db.queryForObject("select id from work_labels where name='KeepMe'",Long.class);
- long owner=db.queryForObject("select id from users where username='founder'",Long.class);
- var task=java.util.Map.of("title","KeepTask","assigneeId",owner,"startAt","2090-01-01T09:00:00Z","dueAt","2090-01-02T18:00:00Z","labelId",removed,"labelIds",java.util.List.of(removed,kept));
- mvc.perform(post("/api/v1/tasks").header("Authorization",token("founder")).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(task))).andExpect(status().isCreated());
- var log=java.util.Map.of("logDate",java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString(),"content","KeepLog","labelId",removed,"labelIds",java.util.List.of(removed,kept));
- mvc.perform(post("/api/v1/logs").header("Authorization",token("founder")).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(log))).andExpect(status().isCreated());
- mvc.perform(delete("/api/v1/labels/"+removed).header("Authorization",token("staff"))).andExpect(status().isForbidden());
- mvc.perform(delete("/api/v1/labels/"+removed).header("Authorization",token("founder"))).andExpect(status().isOk());
- entities.clear();
- org.assertj.core.api.Assertions.assertThat(db.queryForObject("select count(*) from dispatch_tasks where title='KeepTask' and label_id is null",Integer.class)).isEqualTo(1);
- org.assertj.core.api.Assertions.assertThat(db.queryForObject("select count(*) from work_logs where content='KeepLog' and label_id is null",Integer.class)).isEqualTo(1);
- for(String ids:db.queryForList("select label_ids from content_label_sets where kind in ('task','log')",String.class))
-  org.assertj.core.api.Assertions.assertThat(json.readValue(ids,Long[].class)).doesNotContain(removed).contains(kept);
- mvc.perform(get("/api/v1/content-labels").header("Authorization",token("founder"))).andExpect(status().isOk()).andExpect(jsonPath("$[0].labels.length()").value(1));
-}
-@Autowired com.projectpandora.api.label.DeletedLabelCleanup cleanup;
-@Test void startupCleanupRemovesPreviouslyDeletedLabelsAndIsRepeatable()throws Exception {
- db.update("insert into work_labels(name,color,active) values('PreviouslyDeleted','#ABCDEF',false)");
- long id=db.queryForObject("select id from work_labels where name='PreviouslyDeleted'",Long.class);
- db.update("insert into content_label_sets(kind,content_id,label_ids) values('task',99999,?)","["+id+"]");
- cleanup.run(null);cleanup.run(null);
- org.assertj.core.api.Assertions.assertThat(db.queryForObject("select label_ids from content_label_sets where content_id=99999",String.class)).isEqualTo("[]");
-}
 }

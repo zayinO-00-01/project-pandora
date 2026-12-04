@@ -35,11 +35,11 @@ import com.projectpandora.app.data.*
     }.sortedByDescending {it.id.toString() in pins}
     Column(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-            SmallBackButton(onClick={model.screen("day")})
+            BackdropTextButton(onClick={model.screen("day")}) {Text("← 返回公司")}
             ControlButton(onClick=model::openDispatch,enabled=!state.saving) {Text("创建任务")}
         }
-        Text("与我相关的任务",style=MaterialTheme.typography.titleLarge,modifier=Modifier.inkReadingSurface())
-        OutlinedTextField(query,{query=it},singleLine=true,label={Text("搜索任务或责任人")},modifier=Modifier.fillMaxWidth(),colors=inkFieldColors())
+        Text("与我相关的任务",style=MaterialTheme.typography.titleLarge)
+        OutlinedTextField(query,{query=it},singleLine=true,label={Text("搜索任务或责任人")},modifier=Modifier.fillMaxWidth())
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             listOf("all" to "全部","assigned" to "我负责的","created" to "我创建的").forEach {(key,label)->FilterChip(selected=filter==key,onClick={filter=key},label={Text(label)})}
         }
@@ -47,7 +47,7 @@ import com.projectpandora.app.data.*
             trailingIcon={Text("×",Modifier.semantics {contentDescription="清除标签筛选"})})
         if(state.taskLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
         state.taskError?.let {Hint(it,true,onRetry=model::refresh)}
-        Text("${tasks.size} 项",style=MaterialTheme.typography.labelSmall,modifier=Modifier.inkReadingSurface())
+        Text("${tasks.size} 项",style=MaterialTheme.typography.labelSmall)
         if(tasks.isEmpty() && !state.taskLoading)EmptyCard("暂无匹配的任务","只有本人创建或负责的任务会显示在这里。")
         Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
             LazyColumn(Modifier.width(1010.dp).fillMaxHeight(),contentPadding=PaddingValues(bottom=24.dp)) {
@@ -56,7 +56,7 @@ import com.projectpandora.app.data.*
                 }}
                 items(tasks,key={it.id}) {task->
                     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).clickable(enabled=!state.saving) {model.openTask(task.id)}.padding(vertical=14.dp)) {
+                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface.copy(alpha=.9f)).clickable(enabled=!state.saving) {model.openTask(task.id)}.padding(vertical=14.dp)) {
                         Box(Modifier.width(45.dp)) {
                             val pinned=task.id.toString() in pins
                             ControlTextButton(onClick={togglePin(task.id)},contentPadding=PaddingValues(0.dp),

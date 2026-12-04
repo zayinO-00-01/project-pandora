@@ -32,16 +32,16 @@ import com.projectpandora.app.data.Profile
     AlertDialog(onDismissRequest={if(!state.saving)onClose()},title={Text("编辑本人档案")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(profile.displayName?.takeIf {it.isNotBlank()} ?: "未填写",{},label={Text("姓名")},
-                supportingText={Text("由管理员维护")},singleLine=true,readOnly=true,colors=inkFieldColors())
+                supportingText={Text("由管理员维护")},singleLine=true,readOnly=true)
             OutlinedTextField(phone,{phone=accountPhoneInput(it)},label={Text("账号手机号")},
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),isError=invalidPhone,
                 supportingText=if(invalidPhone) {{Text("请输入有效的 11 位手机号")}} else null,
-                singleLine=true,enabled=!state.saving,colors=inkFieldColors())
-            OutlinedTextField(contact,{contact=emergencyContactInput(it)},label={Text("紧急联系人")},singleLine=true,enabled=!state.saving,colors=inkFieldColors())
+                singleLine=true,enabled=!state.saving)
+            OutlinedTextField(contact,{contact=emergencyContactInput(it)},label={Text("紧急联系人")},singleLine=true,enabled=!state.saving)
             OutlinedTextField(emergencyPhone,{emergencyPhone=accountPhoneInput(it)},label={Text("紧急联系电话")},singleLine=true,enabled=!state.saving,
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone),isError=invalidEmergencyPhone,
-                supportingText={Text(if(invalidEmergencyPhone)"请输入有效的 11 位手机号" else "选填：11 位手机号")},colors=inkFieldColors())
-            OutlinedTextField(address,{address=it.take(255)},label={Text("联系地址")},enabled=!state.saving,colors=inkFieldColors())
+                supportingText={Text(if(invalidEmergencyPhone)"请输入有效的 11 位手机号" else "选填：11 位手机号")})
+            OutlinedTextField(address,{address=it.take(255)},label={Text("联系地址")},enabled=!state.saving)
             state.profileError?.let {Hint(it,true)}
         }
     },confirmButton={ControlTextButton(onClick={
