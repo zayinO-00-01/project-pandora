@@ -64,6 +64,10 @@ class ApiClient(address: String) {
     internal fun crmOrders(session: Session, id: Long): List<CrmOrder> = crmList(session, "/customers/$id/orders")
     internal fun crmCustomer(session: Session, id: Long): CrmCustomerDetail =
         request("/crm/customers/$id", "GET", null, session, CrmCustomerDetail::class.java)
+    internal fun crmCustomerViewers(session: Session, id: Long): List<Long> =
+        crmList(session, "/customers/$id/viewers")
+    internal fun setCrmCustomerViewer(session: Session, id: Long, userId: Long, granted: Boolean) =
+        requestVoid("/crm/customers/$id/viewers/$userId", if (granted) "PUT" else "DELETE", session)
     internal fun crmService(session: Session, id: Long): CrmServiceDetail =
         request("/crm/services/$id", "GET", null, session, CrmServiceDetail::class.java)
     internal fun saveCrmCustomer(session: Session, id: Long?, input: CrmCustomerInput): CrmCustomer =

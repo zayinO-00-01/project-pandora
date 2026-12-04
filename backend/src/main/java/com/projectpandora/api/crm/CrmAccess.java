@@ -12,9 +12,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class CrmAccess {
     static final String IMPORT = "SHOP_IMPORT", FINANCE = "FINANCE", CONTRACTS = "CONTRACTS",
-        CARD = "CARD_CORRECT", REVIEW = "CUSTOMER_REVIEW", SERVICE = "SERVICE_CORRECT";
+        CARD = "CARD_CORRECT", SERVICE = "SERVICE_CORRECT";
     static final String REVENUE = "REVENUE_SUMMARY";
-    static final Set<String> PERMISSIONS = Set.of(IMPORT, FINANCE, REVENUE, CONTRACTS, CARD, REVIEW, SERVICE);
+    static final Set<String> PERMISSIONS = Set.of(IMPORT, FINANCE, REVENUE, CONTRACTS, CARD, SERVICE);
     private final AccessService access;
     private final UserRepository users;
     private final CrmStore db;
@@ -66,7 +66,8 @@ class CrmAccess {
         return result;
     }
     Set<String> permissions(long userId) {
-        return Set.copyOf(db.values(String.class, "SELECT permission_code FROM crm_permissions WHERE user_id=?", userId));
+        return db.values(String.class, "SELECT permission_code FROM crm_permissions WHERE user_id=?", userId)
+            .stream().filter(PERMISSIONS::contains).collect(Collectors.toUnmodifiableSet());
     }
     Capabilities capabilities() {
         var me = access.currentUser();

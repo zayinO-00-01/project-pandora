@@ -8,7 +8,7 @@ const props = defineProps({ session: Object, capabilities: Object, users: Array 
 const emit = defineEmits(['expired']);
 const rights = {
   SHOP_IMPORT: '商城订单导入', FINANCE: '收退款与台账', REVENUE_SUMMARY: '经营汇总', CONTRACTS: '员工档案与合同',
-  CUSTOMER_REVIEW: '疑似重复客户复核', CARD_CORRECT: '年卡核销撤销', SERVICE_CORRECT: '服务更正及停用账号交接',
+  CARD_CORRECT: '年卡核销撤销', SERVICE_CORRECT: '服务更正及停用账号交接',
 };
 const kindNames = {
   VISIT: '企业参访', BANQUET: '私宴', SALON: '沙龙', SHOW: '演出观演', OTHER: '其他服务',
@@ -19,7 +19,6 @@ const sections = computed(() => [
   ['imports', '商城导入', permissions('SHOP_IMPORT')],
   ['finance', permissions('FINANCE') ? '财务台账' : '经营汇总', props.capabilities.revenue],
   ['contracts', '员工与合同', permissions('CONTRACTS')],
-  ['review', '客户查重复核', permissions('CUSTOMER_REVIEW')],
   ['grants', '二期授权', props.capabilities.administrator],
 ].filter(([, , allowed]) => allowed));
 const tab = ref(sections.value[0]?.[0]);
@@ -55,8 +54,8 @@ const members = ref([]);
 
 const csv = ref(''), importResult = ref(null), importHistory = ref([]), demoOwner = ref(null), matching = ref([]);
 const links = ref({});
-const match = reactive({ kind: 'PERSON', name: '', phone: '' });
-const choice = reactive({ memberKey: '', customerId: null, userId: null, reason: '' });
+const match = reactive({ name: '', phone: '' });
+const choice = reactive({ memberKey: '', customerId: null });
 async function readCsv(event) {
   const file = event.target.files[0];
   csv.value = ''; importResult.value = null; links.value = {}; choice.memberKey = ''; matching.value = [];
@@ -88,7 +87,7 @@ function importCsv(apply) {
 function findMatch() {
   run(async () => {
     choice.customerId = null; matching.value = [];
-    matching.value = await request(tab.value === 'imports' ? '/admin/imports/matches' : '/customer-matches', { method: 'POST', body: match });
+    matching.value = await request('/admin/imports/matches', { method: 'POST', body: match });
     if (!matching.value.length) success.value = '没有查到匹配的客户。';
   });
 }
@@ -97,12 +96,6 @@ function bindCustomer() {
   if (!key || !choice.customerId) return;
   links.value = { ...links.value, [key]: choice.customerId };
   importResult.value = null; success.value = '已选中关联档案，请重新预览订单。';
-}
-function reviewCustomer() {
-  run(async () => {
-    await request(`/customer-matches/${choice.customerId}/assign`, { method: 'PUT', body: { userId: choice.userId, reason: choice.reason } });
-    choice.reason = ''; success.value = '已关联。该成员可以从客户档案登记自己的服务。';
-  });
 }
 
 const month = ref(shanghaiToday().slice(0, 7)), revenue = ref(null), receivables = ref([]), cash = ref([]), shopCash = ref([]);
@@ -244,7 +237,6 @@ function activate(next) {
   choice.customerId = null; matching.value = [];
   run(async () => {
     if (next === 'imports') [importHistory.value, members.value] = await Promise.all([request('/admin/imports'), request('/members')]);
-    if (next === 'review') members.value = await request('/members');
     if (next === 'finance') await Promise.all([getRevenue(), getReceivables()]);
     if (next === 'contracts') await loadContracts();
   });
@@ -287,11 +279,10 @@ onMounted(() => activate(tab.value));
       </div>
     </template>
 
-    <section v-if="tab === 'imports' || tab === 'review'" class="panel crm-block">
-      <h2>{{ tab === 'imports' ? '关联已有个人档案' : '疑似重复客户复核' }}</h2>
+    <section v-if="tab === 'imports'" class="panel crm-block">
+      <h2>关联已有个人档案</h2>
       <p>按准确的客户名称或电话核对。请先确认是同一客户，再做关联。</p>
       <form class="crm-actions" @submit.prevent="findMatch">
-        <label v-if="tab === 'review'">类型<select v-model="match.kind"><option value="PERSON">个人</option><option value="COMPANY">企业</option></select></label>
         <label>客户名称<input v-model="match.name" maxlength="120"></label>
         <label>联系电话<input v-model="match.phone" type="tel" maxlength="30"></label>
         <button class="button secondary" :disabled="busy || (!match.name.trim() && !match.phone.trim())">核对档案</button>
@@ -299,18 +290,12 @@ onMounted(() => activate(tab.value));
       <fieldset v-if="matching.length" :disabled="busy" class="crm-block">
         <label>选择档案<select v-model="choice.customerId"><option :value="null">请选择</option>
           <option v-for="m in matching" :key="m.id" :value="m.id">#{{ m.id }} {{ m.name }} {{ m.contactName }} {{ m.phone }}</option></select></label>
-        <form v-if="tab === 'imports'" class="crm-actions" @submit.prevent="bindCustomer">
+        <form class="crm-actions" @submit.prevent="bindCustomer">
           <label>预览中的会员匹配键<input v-model="choice.memberKey" placeholder="例如 demo:m001" required maxlength="121"></label>
           <button class="button primary" :disabled="!choice.customerId">选为导入关联</button>
         </form>
-        <form v-else class="crm-actions" @submit.prevent="reviewCustomer">
-          <label>申请关联的员工<select v-model="choice.userId" required><option :value="null">请选择</option>
-            <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}</option></select></label>
-          <label>核对原因<input v-model.trim="choice.reason" maxlength="500" required></label>
-          <button class="button primary" :disabled="!choice.customerId || !choice.userId">关联客户</button>
-        </form>
       </fieldset>
-      <ul v-if="tab === 'imports' && Object.keys(links).length">
+      <ul v-if="Object.keys(links).length">
         <li v-for="(customerId, key) in links" :key="key">{{ key }} → 客户 #{{ customerId }}
           <button class="text-button" :disabled="busy" @click="delete links[key]; importResult = null">移除</button>
         </li>

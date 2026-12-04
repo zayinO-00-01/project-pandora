@@ -31,7 +31,6 @@ class CrmController {
     record Reason(String reason) {}
     record Task(Long taskId) {}
     record Use(Long serviceId) {}
-    record Link(Long userId, String reason) {}
     record Grants(Set<String> permissions) {}
 
     @GetMapping("/capabilities")
@@ -49,14 +48,14 @@ class CrmController {
     public CrmWorkspace.CustomerView customer(@PathVariable long id, @RequestBody CrmWorkspace.CustomerInput input) {
         return work.saveCustomer(id, input);
     }
-    @PostMapping("/customer-matches")
-    public List<CrmWorkspace.CustomerView> matches(@RequestBody CrmWorkspace.Match input) { return work.reviewedMatches(input); }
-    @PutMapping("/customer-matches/{id}/assign")
+    @GetMapping("/customers/{id}/viewers")
+    public List<Long> viewers(@PathVariable long id) { return work.viewers(id); }
+    @PutMapping("/customers/{id}/viewers/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void assign(@PathVariable long id, @RequestBody Link input) {
-        if (input.userId() == null) throw bad("请选择员工");
-        work.assignMatch(id, input.userId(), input.reason());
-    }
+    public void grantViewer(@PathVariable long id, @PathVariable long userId) { work.setViewer(id, userId, true); }
+    @DeleteMapping("/customers/{id}/viewers/{userId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void revokeViewer(@PathVariable long id, @PathVariable long userId) { work.setViewer(id, userId, false); }
     @GetMapping("/customers/{id}/orders")
     public List<CrmCommerce.OrderView> orders(@PathVariable long id) { return commerce.orders(id); }
     @GetMapping("/services")

@@ -107,13 +107,14 @@ class CrmCommerce {
         var links = input.links() == null ? Map.<String, Long>of() : input.links();
         if (links.size() > 200 || links.values().stream().anyMatch(v -> v == null || v <= 0)) throw bad("客户关联无效");
         var rows = new ArrayList<ImportRow>();
+        var newCustomers = new java.util.HashSet<Long>();
         int index = 1;
         for (var cols : records) {
             index++;
             Incoming order = null;
             try {
                 order = parse(cols, scope);
-                rows.add(process(index, scope, order, links.get(order.memberKey())));
+                rows.add(process(index, scope, order, links.get(order.memberKey()), newCustomers));
             } catch (ApiException e) {
                 rows.add(new ImportRow(index, order == null ? "" : order.memberKey(),
                     cols.size() > 2 ? optional(cols.get(2).substring(0, Math.min(80, cols.get(2).length())), 80, "订单号") : "",
@@ -130,11 +131,12 @@ class CrmCommerce {
         }
         return new ImportResult(commit, ready, rows);
     }
-    private ImportRow process(int index, Scope scope, Incoming in, Long link) {
+    private ImportRow process(int index, Scope scope, Incoming in, Long link, java.util.Set<Long> newCustomers) {
         var old = db.one(Order.class, "SELECT * FROM crm_orders WHERE source_code=? AND external_number=?",
             in.source(), in.number()).orElse(null);
         long previousRefund = old == null ? 0 : old.refundedCents();
         if (old != null) {
+            if (!newCustomers.contains(old.customerId()) && !work.canSeeCustomer(scope, old.customerId())) throw missing();
             if (!old.memberNumber().equals(in.member()) || !old.product().equals(in.product())
                 || old.totalCents() != in.total() || old.ownerId() != in.owner()
                 || (old.paidOn() != null && !old.paidOn().equals(in.paidOn()))
@@ -151,6 +153,7 @@ class CrmCommerce {
         if (customer != null && link != null && !customer.equals(link)) throw conflict("会员已关联客户，不能改绑");
         if (customer == null) {
             if (link != null) {
+                work.checkCustomer(scope, link);
                 var picked = work.customer(link);
                 if (!picked.kind().equals("PERSON")) throw bad("商城会员只能关联个人档案");
                 customer = link;
@@ -158,9 +161,13 @@ class CrmCommerce {
                 if (!work.duplicates(in.customer(), 0).isEmpty())
                     throw conflict("疑似已有档案，请核对后明确选择已有客户");
                 customer = work.insertCustomer(in.customer(), in.owner());
+                newCustomers.add(customer);
             }
             db.write("INSERT INTO crm_shop_members (source_code,member_number,customer_id) VALUES (?,?,?)",
                 in.source(), in.member(), customer);
+        }
+        else if (!newCustomers.contains(customer) && !work.canSeeCustomer(scope, customer)) {
+            throw missing();
         }
         long orderId;
         if (old == null) orderId = db.insert("""
@@ -181,10 +188,11 @@ class CrmCommerce {
     }
 
     List<CrmWorkspace.CustomerView> importMatches(CrmWorkspace.Match match) {
-        access.requiredPermission(CrmAccess.IMPORT);
+        var scope = access.requiredPermission(CrmAccess.IMPORT);
         String name = optional(match.name(), 120, "客户名称"), phone = optional(match.phone(), 30, "联系电话");
         if (name.isBlank() && CrmWorkspace.phoneKey(phone).length() < 5) throw bad("请填写准确的客户名称或联系电话");
-        return work.matches("PERSON", name, phone, 0).stream().filter(c -> c.kind().equals("PERSON")).map(c ->
+        return work.matches("PERSON", name, phone, 0).stream()
+            .filter(c -> c.kind().equals("PERSON") && work.canSeeCustomer(scope, c.id())).map(c ->
             new CrmWorkspace.CustomerView(c.id(), c.kind(), c.name(), c.contactName(), c.phone(), false, false, c.createdAt())).toList();
     }
     List<ImportEvent> imports() {
@@ -252,7 +260,8 @@ class CrmCommerce {
     }
     private Order accessibleOrder(Scope scope, long id) {
         return db.one(Order.class, "SELECT * FROM crm_orders WHERE id=?", id)
-            .filter(o -> scope.maySeeOwner(o.ownerId())).orElseThrow(CrmStore::missing);
+            .filter(o -> work.canSeeCustomer(scope, o.customerId()) && scope.maySeeOwner(o.ownerId()))
+            .orElseThrow(CrmStore::missing);
     }
     @Transactional
     public OrderView useCard(long orderId, long serviceId) {
@@ -314,26 +323,31 @@ class CrmCommerce {
         return range;
     }
     List<ShopCash> shopCash(String month) {
-        access.requiredPermission(CrmAccess.FINANCE);
+        var scope = access.requiredPermission(CrmAccess.FINANCE);
         var range = monthRange(month);
         return db.rows(ShopCash.class, """
             SELECT c.id,o.source_code AS source,o.external_number AS order_number,o.product,c.direction,c.amount_cents,c.booked_on
             FROM crm_cash c JOIN crm_orders o ON c.order_id=o.id
-            WHERE c.booked_on>=? AND c.booked_on<? ORDER BY c.booked_on DESC,c.id DESC
-            """, range.atDay(1), range.plusMonths(1).atDay(1));
+            WHERE c.booked_on>=? AND c.booked_on<? AND (?=TRUE OR EXISTS (
+              SELECT 1 FROM crm_customer_visibility v WHERE v.customer_id=o.customer_id AND v.user_id=?
+            )) ORDER BY c.booked_on DESC,c.id DESC
+            """, range.atDay(1), range.plusMonths(1).atDay(1), scope.founder(), scope.id());
     }
     List<Receivable> receivables() {
-        access.requiredPermission(CrmAccess.FINANCE);
+        var scope = access.requiredPermission(CrmAccess.FINANCE);
         return db.rows(Receivable.class, """
             SELECT s.id,c.name AS customer_name,s.kind,s.receivable_cents,
                COALESCE((SELECT SUM(CASE WHEN f.direction='RECEIPT' THEN f.amount_cents ELSE -f.amount_cents END)
                  FROM crm_cash f WHERE f.service_id=s.id),0) AS net
-            FROM crm_services s JOIN crm_customers c ON c.id=s.customer_id ORDER BY s.id DESC
-            """);
+            FROM crm_services s JOIN crm_customers c ON c.id=s.customer_id
+            WHERE ?=TRUE OR EXISTS (
+              SELECT 1 FROM crm_customer_visibility v WHERE v.customer_id=c.id AND v.user_id=?
+            ) ORDER BY s.id DESC
+            """, scope.founder(), scope.id());
     }
     List<CashLine> entries(long serviceId) {
-        access.requiredPermission(CrmAccess.FINANCE);
-        work.service(serviceId);
+        var scope = access.requiredPermission(CrmAccess.FINANCE);
+        work.checkCustomer(scope, work.service(serviceId).customerId());
         return db.rows(CashLine.class, """
             SELECT id,direction,amount_cents,booked_on,note FROM crm_cash WHERE service_id=? ORDER BY booked_on DESC,id DESC
             """, serviceId);
@@ -349,6 +363,7 @@ class CrmCommerce {
         db.lock();
         var scope = access.requiredPermission(CrmAccess.FINANCE);
         var service = work.service(serviceId);
+        work.checkCustomer(scope, service.customerId());
         long amount = money(input.amountCents());
         if (amount < net(serviceId)) throw conflict("应收不能低于当前净实收");
         if (amount != service.receivableCents()) {
@@ -361,6 +376,7 @@ class CrmCommerce {
         db.lock();
         var scope = access.requiredPermission(CrmAccess.FINANCE);
         var service = work.service(serviceId);
+        work.checkCustomer(scope, service.customerId());
         if (input.requestId() == null) throw bad("缺少流水登记编号，请刷新页面后重试");
         String requestId = input.requestId().toString();
         long amount = money(input.amountCents());
