@@ -78,10 +78,12 @@ function importCsv(apply) {
   run(async () => {
     const result = await request('/admin/imports', { method: 'POST', body: { csv: csv.value, links: links.value, apply } });
     importResult.value = result;
-    if (result.committed) {
-      success.value = '已导入。再次导入相同订单会跳过。';
-      importHistory.value = await request('/admin/imports');
+    if (result.alreadyImported) {
+      success.value = '此批次已由当前账号提交成功，无需再次导入。';
+    } else if (result.committed) {
+      success.value = '已导入。';
     }
+    if (result.committed || result.alreadyImported) importHistory.value = await request('/admin/imports');
   });
 }
 function findMatch() {
@@ -110,6 +112,7 @@ async function postCash({ serviceId, body }) {
     await request(`/admin/receivables/${serviceId}/cash`, { method: 'POST', body, signal: deadline.signal });
   } catch (reason) {
     if (reason.name === 'AbortError' && !controller.signal.aborted) throw new Error('登记超时。请重试确认这笔流水。');
+    if (reason.status === 404) reason.message = '此登记未入账，当前无法办理此服务的款项。';
     throw reason;
   } finally {
     clearTimeout(timer);
@@ -118,7 +121,6 @@ async function postCash({ serviceId, body }) {
 }
 const submission = cashSubmission(window.sessionStorage, props.session.userId, postCash);
 const pendingCash = ref(submission.pending());
-const retryingCash = computed(() => pendingCash.value?.serviceId === selectedService.value);
 async function getRevenue() {
   const filter = `?month=${encodeURIComponent(month.value)}`;
   [revenue.value, shopCash.value] = await Promise.all([
@@ -127,22 +129,41 @@ async function getRevenue() {
   ]);
 }
 async function getReceivables() {
-  if (permissions('FINANCE')) receivables.value = await request('/admin/receivables');
+  if (!permissions('FINANCE')) return;
+  try {
+    receivables.value = await request('/admin/receivables');
+  } catch (reason) {
+    if (reason.status === 403 || reason.status === 404) {
+      receivables.value = [];
+      shopCash.value = [];
+      clearSelectedService();
+    }
+    throw reason;
+  }
+  if (selectedService.value !== null && !receivables.value.some(row => row.id === selectedService.value)) {
+    clearSelectedService();
+  }
+}
+function clearSelectedService() {
+  selectedService.value = null;
+  cash.value = [];
+  due.value = '';
+  Object.assign(booking, { direction: 'RECEIPT', amount: '', bookedOn: shanghaiToday(), note: '' });
 }
 function chooseService(row) {
   run(async () => {
-    selectedService.value = row.id; cash.value = [];
-    due.value = row.receivableCents == null ? '' : (row.receivableCents / 100).toFixed(2);
-    const draft = retryingCash.value ? pendingCash.value.body : null;
-    Object.assign(booking, draft ? {
-      direction: draft.direction, amount: (draft.amountCents / 100).toFixed(2), bookedOn: draft.bookedOn, note: draft.note,
-    } : { direction: 'RECEIPT', amount: '', bookedOn: shanghaiToday(), note: '' });
-    cash.value = await request(`/admin/receivables/${row.id}/cash`);
+    clearSelectedService();
+    const lines = await request(`/admin/receivables/${row.id}/cash`);
+    selectedService.value = row.id;
+    due.value = (row.receivableCents / 100).toFixed(2);
+    cash.value = lines;
   });
 }
-function openPendingCash() {
-  const id = pendingCash.value?.serviceId;
-  if (id) chooseService(receivables.value.find(row => row.id === id) ?? { id });
+function retryCash() {
+  run(async () => {
+    const draft = pendingCash.value;
+    if (draft) await submitCash(draft);
+  });
 }
 function saveDue() {
   run(async () => {
@@ -152,16 +173,35 @@ function saveDue() {
 }
 function addCash() {
   run(async () => {
-    const id = selectedService.value;
     const { direction, amount, bookedOn, note } = booking;
-    const draft = retryingCash.value ? pendingCash.value
-      : submission.prepare(id, { direction, amountCents: centsFor(amount), bookedOn, note });
-    pendingCash.value = draft;
-    try { await submission.submit(draft); }
-    finally { pendingCash.value = submission.pending(); }
-    booking.amount = ''; booking.note = ''; success.value = '已登记流水。';
-    await Promise.all([getRevenue(), getReceivables(), request(`/admin/receivables/${id}/cash`).then(lines => { cash.value = lines; })]);
+    await submitCash(submission.prepare(selectedService.value, { direction, amountCents: centsFor(amount), bookedOn, note }));
   });
+}
+async function submitCash(draft) {
+  pendingCash.value = draft;
+  try {
+    await submission.submit(draft);
+  } catch (reason) {
+    if (reason.status === 403 || reason.status === 404) clearSelectedService();
+    throw reason;
+  } finally {
+    pendingCash.value = submission.pending();
+  }
+  if (selectedService.value === draft.serviceId) {
+    booking.amount = ''; booking.note = '';
+  }
+  success.value = '已确认流水入账。';
+  await Promise.all([getRevenue(), getReceivables()]);
+  if (selectedService.value !== draft.serviceId) return;
+  try {
+    cash.value = await request(`/admin/receivables/${draft.serviceId}/cash`);
+  } catch (reason) {
+    if (reason.status === 403 || reason.status === 404) {
+      clearSelectedService();
+      return;
+    }
+    throw reason;
+  }
 }
 
 const staff = ref([]), contracts = ref([]), staffId = ref(null);
@@ -267,7 +307,7 @@ onMounted(() => activate(tab.value));
         <label>订单 CSV <input type="file" accept=".csv,text/csv" :disabled="busy" @change="readCsv"></label>
         <div class="crm-actions">
           <button class="button secondary" :disabled="busy || !csv" @click="importCsv(false)">预览订单</button>
-          <button class="button primary" :disabled="busy || !importResult?.ready || importResult.committed" @click="importCsv(true)">确认导入</button>
+          <button class="button primary" :disabled="busy || !importResult?.ready || importResult.committed || importResult.alreadyImported" @click="importCsv(true)">确认导入</button>
         </div>
         <div v-if="importResult" class="table-scroll">
           <table><thead><tr><th>行</th><th>会员匹配键</th><th>订单号</th><th>结果</th></tr></thead>
@@ -281,7 +321,7 @@ onMounted(() => activate(tab.value));
 
     <section v-if="tab === 'imports'" class="panel crm-block">
       <h2>关联已有个人档案</h2>
-      <p>按准确的客户名称或电话核对。请先确认是同一客户，再做关联。</p>
+      <p>可按准确的客户名称核对。已获完整联系方式权限的档案也可按电话核对。</p>
       <form class="crm-actions" @submit.prevent="findMatch">
         <label>客户名称<input v-model="match.name" maxlength="120"></label>
         <label>联系电话<input v-model="match.phone" type="tel" maxlength="30"></label>
@@ -304,8 +344,8 @@ onMounted(() => activate(tab.value));
 
     <template v-if="tab === 'finance'">
       <section class="panel crm-block">
-        <h2>月度营收</h2>
-        <form class="crm-actions" @submit.prevent="run(getRevenue)"><label>月份<input v-model="month" type="month" min="2000-01" max="2099-12" required></label>
+        <h2>全公司月度营收汇总</h2>
+        <form class="crm-actions" @submit.prevent="run(() => Promise.all([getRevenue(), getReceivables()]))"><label>月份<input v-model="month" type="month" min="2000-01" max="2099-12" required></label>
           <button class="button secondary" :disabled="busy">查询</button></form>
         <template v-if="revenue">
           <p><strong>{{ revenue.month }} 净实收 {{ money(revenue.net) }}</strong> · 到账 {{ money(revenue.receipts) }} · 退款 {{ money(revenue.refunds) }}</p>
@@ -313,11 +353,10 @@ onMounted(() => activate(tab.value));
         </template>
       </section>
       <section v-if="permissions('FINANCE')" class="panel crm-block">
-        <h2>线下服务台账</h2>
+        <h2>已授权客户的线下服务台账</h2>
         <p v-if="pendingCash" role="status">
-          有一笔流水待确认（服务 #{{ pendingCash.serviceId }}）。
-          <button v-if="!retryingCash" type="button" class="text-button" :disabled="busy" @click="openPendingCash">打开待确认流水</button>
-          <span v-else>点击「重试确认」可继续登记同一笔流水。</span>
+          有一笔流水待确认。
+          <button type="button" class="text-button" :disabled="busy" @click="retryCash">重试确认</button>
         </p>
         <p v-if="receivables.length === 0">暂无线下服务。</p>
         <div v-else class="table-scroll"><table><thead><tr><th>客户与服务</th><th>应收</th><th>净实收</th><th>操作</th></tr></thead>
@@ -333,13 +372,13 @@ onMounted(() => activate(tab.value));
             <label>金额（元）<input v-model="booking.amount" :disabled="!!pendingCash" inputmode="decimal" required></label>
             <label>实际发生日期<input v-model="booking.bookedOn" :disabled="!!pendingCash" type="date" :max="shanghaiToday()" required></label>
             <label>款项说明<input v-model.trim="booking.note" :disabled="!!pendingCash" maxlength="500" required></label>
-            <button class="button primary" :disabled="!!pendingCash && !retryingCash">{{ retryingCash ? '重试确认' : '登记流水' }}</button>
+            <button class="button primary" :disabled="!!pendingCash">登记流水</button>
           </form>
           <ul><li v-for="entry in cash" :key="entry.id">{{ entry.bookedOn }} {{ entry.direction === 'RECEIPT' ? '收款' : '退款' }} {{ money(entry.amountCents) }} · {{ entry.note }}</li></ul>
         </fieldset>
       </section>
       <section v-if="permissions('FINANCE')" class="panel crm-block">
-        <h2>商城流水</h2>
+        <h2>已授权客户的商城流水</h2>
         <p v-if="!shopCash.length">当前月份暂无商城流水。</p>
         <div v-else class="table-scroll"><table><thead><tr><th>订单</th><th>商品</th><th>实际发生日期</th><th>款项</th></tr></thead>
           <tbody><tr v-for="row in shopCash" :key="row.id"><td>{{ row.source }} · {{ row.orderNumber }}</td>

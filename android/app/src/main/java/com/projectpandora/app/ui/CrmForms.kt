@@ -162,7 +162,8 @@ internal fun CrmCorrectionForm(row: CrmService, customers: List<CrmCustomer>, me
 
 @Composable
 internal fun CrmChoiceForm(title: String, label: String, options: List<Pair<Long, String>>, reasonLabel: String?,
-                           busy: Boolean, error: String?, dismiss: () -> Unit, submit: (Long, String) -> Unit) {
+                           busy: Boolean, error: String?, dismiss: () -> Unit, emptyMessage: String? = null,
+                           submit: (Long, String) -> Unit) {
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
     var reason by rememberSaveable { mutableStateOf("") }
     val id = selected
@@ -170,6 +171,7 @@ internal fun CrmChoiceForm(title: String, label: String, options: List<Pair<Long
     CrmDialog(title, busy, error, display != null && (reasonLabel == null || reason.isNotBlank()), dismiss,
         { id?.let { submit(it, reason) } }) {
         CrmPicker(label, display ?: (if (options.isEmpty()) "暂无可选记录" else "请选择"), options, !busy) { selected = it }
+        if (options.isEmpty() && emptyMessage != null) Text(emptyMessage)
         if (reasonLabel != null) CrmField(reason, reasonLabel, 500, !busy) { reason = it }
     }
 }

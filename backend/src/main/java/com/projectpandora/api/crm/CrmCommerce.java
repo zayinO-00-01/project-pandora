@@ -6,6 +6,9 @@ import com.projectpandora.api.crm.CrmAccess.Scope;
 import com.projectpandora.api.crm.CrmWorkspace.CustomerInput;
 import com.projectpandora.api.crm.CrmWorkspace.ServiceRow;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.*;
 import java.time.format.DateTimeParseException;
 import java.util.*;
@@ -37,7 +40,7 @@ class CrmCommerce {
                      boolean mayReverse, List<CardUse> uses) {}
     record ImportInput(String csv, Map<String, Long> links, boolean apply) {}
     record ImportRow(int row, String memberKey, String orderNumber, String result, String message) {}
-    record ImportResult(boolean committed, boolean ready, List<ImportRow> rows) {}
+    record ImportResult(boolean committed, boolean ready, boolean alreadyImported, List<ImportRow> rows) {}
     private record Incoming(String source, String member, String number, String product, long total, long refund,
                             LocalDate paidOn, LocalDate refundedOn, CustomerInput customer, long owner) {
         String memberKey() { return source + ":" + member; }
@@ -106,6 +109,17 @@ class CrmCommerce {
         var records = CrmCsv.read(input.csv());
         var links = input.links() == null ? Map.<String, Long>of() : input.links();
         if (links.size() > 200 || links.values().stream().anyMatch(v -> v == null || v <= 0)) throw bad("客户关联无效");
+        String fingerprint = importFingerprint(input.csv(), links);
+        if (db.number("SELECT COUNT(*) FROM crm_import_receipts WHERE actor_id=? AND fingerprint=?", scope.id(), fingerprint) > 0) {
+            // Echo only identifiers from the submitter's own CSV. No live customer or order data is read.
+            var confirmedRows = new ArrayList<ImportRow>();
+            for (var cols : records) {
+                String memberKey = identifier(cols.get(0), 40) + ":" + identifier(cols.get(1), 80);
+                confirmedRows.add(new ImportRow(confirmedRows.size() + 2, memberKey, identifier(cols.get(2), 80),
+                    "SKIPPED", "此批次已由当前账号提交成功"));
+            }
+            return new ImportResult(input.apply(), true, true, confirmedRows);
+        }
         var rows = new ArrayList<ImportRow>();
         var newCustomers = new java.util.HashSet<Long>();
         int index = 1;
@@ -127,9 +141,26 @@ class CrmCommerce {
         else {
             long added = rows.stream().filter(r -> r.result().equals("ADDED")).count();
             long updated = rows.stream().filter(r -> r.result().equals("UPDATED")).count();
+            db.write("INSERT INTO crm_import_receipts (actor_id,fingerprint) VALUES (?,?)", scope.id(), fingerprint);
             db.audit(scope.id(), "ORDER_IMPORT", "新增 " + added + " 条，更新 " + updated + " 条，跳过 " + (rows.size() - added - updated) + " 条");
         }
-        return new ImportResult(commit, ready, rows);
+        return new ImportResult(commit, ready, false, rows);
+    }
+
+    private static String importFingerprint(String csv, Map<String, Long> links) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            byte[] csvHash = digest.digest(csv.getBytes(StandardCharsets.UTF_8));
+            digest.update(csvHash);
+            for (var entry : new TreeMap<>(links).entrySet()) {
+                String key = entry.getKey();
+                String mapping = key.length() + ":" + key + ":" + entry.getValue() + ";";
+                digest.update(mapping.getBytes(StandardCharsets.UTF_8));
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
     private ImportRow process(int index, Scope scope, Incoming in, Long link, java.util.Set<Long> newCustomers) {
         var old = db.one(Order.class, "SELECT * FROM crm_orders WHERE source_code=? AND external_number=?",
@@ -191,9 +222,14 @@ class CrmCommerce {
         var scope = access.requiredPermission(CrmAccess.IMPORT);
         String name = optional(match.name(), 120, "客户名称"), phone = optional(match.phone(), 30, "联系电话");
         if (name.isBlank() && CrmWorkspace.phoneKey(phone).length() < 5) throw bad("请填写准确的客户名称或联系电话");
-        return work.matches("PERSON", name, phone, 0).stream()
-            .filter(c -> c.kind().equals("PERSON") && work.canSeeCustomer(scope, c.id())).map(c ->
-            new CrmWorkspace.CustomerView(c.id(), c.kind(), c.name(), c.contactName(), c.phone(), false, false, c.createdAt())).toList();
+        var matches = new ArrayList<CrmWorkspace.CustomerView>();
+        for (var customer : work.matches("PERSON", name, phone, 0)) {
+            if (!customer.kind().equals("PERSON") || !work.canSeeCustomer(scope, customer.id())) continue;
+            boolean fullContact = work.canSeeFullContact(scope, customer.id());
+            if (fullContact || key(customer.name()).equals(key(name)))
+                matches.add(CrmWorkspace.customerView(customer, fullContact, false, false));
+        }
+        return matches;
     }
     List<ImportEvent> imports() {
         var scope = access.requiredPermission(CrmAccess.IMPORT);
@@ -345,6 +381,31 @@ class CrmCommerce {
             ) ORDER BY s.id DESC
             """, scope.founder(), scope.id());
     }
+    static boolean hasOutstandingReceivable(CrmStore db, long customerId) {
+        return db.number("""
+            SELECT COUNT(*) FROM crm_services s WHERE s.customer_id=? AND s.receivable_cents >
+              COALESCE((SELECT SUM(CASE WHEN f.direction='RECEIPT' THEN f.amount_cents ELSE -f.amount_cents END)
+                FROM crm_cash f WHERE f.service_id=s.id),0)
+            """, customerId) > 0;
+    }
+
+    List<Long> customersNeedingFinanceHandler() {
+        if (!access.business().founder()) throw denied();
+        return db.values(Long.class, """
+            SELECT DISTINCT s.customer_id FROM crm_services s
+            LEFT JOIN (
+              SELECT service_id,SUM(CASE WHEN direction='RECEIPT' THEN amount_cents ELSE -amount_cents END) AS net
+              FROM crm_cash WHERE service_id IS NOT NULL GROUP BY service_id
+            ) f ON f.service_id=s.id
+            WHERE s.receivable_cents>COALESCE(f.net,0) AND NOT EXISTS (
+              SELECT 1 FROM crm_permissions p JOIN users u ON u.id=p.user_id
+              WHERE p.permission_code=? AND u.disabled=FALSE AND u.role<>'ADMIN'
+                AND (u.role='FOUNDER' OR EXISTS (
+                  SELECT 1 FROM crm_customer_visibility v WHERE v.user_id=u.id AND v.customer_id=s.customer_id
+                ))
+            ) ORDER BY s.customer_id
+            """, CrmAccess.FINANCE);
+    }
     List<CashLine> entries(long serviceId) {
         var scope = access.requiredPermission(CrmAccess.FINANCE);
         work.checkCustomer(scope, work.service(serviceId).customerId());
@@ -375,8 +436,6 @@ class CrmCommerce {
     public void cash(long serviceId, CashInput input) {
         db.lock();
         var scope = access.requiredPermission(CrmAccess.FINANCE);
-        var service = work.service(serviceId);
-        work.checkCustomer(scope, service.customerId());
         if (input.requestId() == null) throw bad("缺少流水登记编号，请刷新页面后重试");
         String requestId = input.requestId().toString();
         long amount = money(input.amountCents());
@@ -386,10 +445,13 @@ class CrmCommerce {
         var previous = db.one(CashRequest.class, """
             SELECT service_id,direction,amount_cents,booked_on,note FROM crm_cash WHERE actor_id=? AND request_id=?
             """, scope.id(), requestId);
+        var submitted = new CashRequest(serviceId, direction, amount, input.bookedOn(), note);
+        // An exact replay confirms only this account's own submission. It cannot read ledger details.
+        if (previous.filter(submitted::equals).isPresent()) return;
+        var service = work.service(serviceId);
+        work.checkCustomer(scope, service.customerId());
         if (previous.isPresent()) {
-            if (!previous.get().equals(new CashRequest(serviceId, direction, amount, input.bookedOn(), note)))
-                throw conflict("此登记编号已用于另一笔流水，请核对台账");
-            return;
+            throw conflict("此登记编号已用于另一笔流水，请核对台账");
         }
         var date = bookingDate(input.bookedOn());
         long net = net(serviceId);

@@ -39,6 +39,8 @@ class CrmController {
     public List<CrmAccess.Member> members() { return access.members(); }
     @GetMapping("/customers")
     public List<CrmWorkspace.CustomerView> customers(@RequestParam(required = false) String q) { return work.customers(q); }
+    @GetMapping("/customers/needing-finance-handler")
+    public List<Long> customersNeedingFinanceHandler() { return commerce.customersNeedingFinanceHandler(); }
     @PostMapping("/customers")
     @ResponseStatus(HttpStatus.CREATED)
     public CrmWorkspace.CustomerView customer(@RequestBody CrmWorkspace.CustomerInput input) { return work.saveCustomer(null, input); }
@@ -56,6 +58,14 @@ class CrmController {
     @DeleteMapping("/customers/{id}/viewers/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void revokeViewer(@PathVariable long id, @PathVariable long userId) { work.setViewer(id, userId, false); }
+    @GetMapping("/customers/{id}/contact-viewers")
+    public List<Long> contactViewers(@PathVariable long id) { return work.contactViewers(id); }
+    @PutMapping("/customers/{id}/contact-viewers/{userId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void grantContactViewer(@PathVariable long id, @PathVariable long userId) { work.setContactViewer(id, userId, true); }
+    @DeleteMapping("/customers/{id}/contact-viewers/{userId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void revokeContactViewer(@PathVariable long id, @PathVariable long userId) { work.setContactViewer(id, userId, false); }
     @GetMapping("/customers/{id}/orders")
     public List<CrmCommerce.OrderView> orders(@PathVariable long id) { return commerce.orders(id); }
     @GetMapping("/services")

@@ -88,6 +88,30 @@ class CrmAcceptanceTests {
         return crm(operator, "POST", "/admin/imports", Map.of("csv", HEADER + row + "\n", "apply", apply), 200);
     }
 
+    @Test void onlySubmittingOperatorCanConfirmAnImportBeforeCustomerGrant() throws Exception {
+        var admin = user("receipt-admin", Role.ADMIN, null);
+        var operator = user("receipt-operator", Role.STAFF, null);
+        var other = user("receipt-other", Role.STAFF, null);
+        var founder = user("receipt-founder", Role.FOUNDER, null);
+        grants(admin, operator, "SHOP_IMPORT");
+        grants(admin, other, "SHOP_IMPORT");
+        String row = "receipt-shop,m1,o1,GENERAL,PAID,100,," + LocalDate.now(ZONE)
+            + ",,商城回执测试客户,19900000051," + operator.getId();
+        assertThat(upload(operator, row, false).path("alreadyImported").asBoolean()).isFalse();
+        assertThat(upload(operator, row, true).path("committed").asBoolean()).isTrue();
+        long customer = importedCustomer(founder, "商城回执测试客户");
+        crm(operator, "GET", "/customers/" + customer, null, 404);
+        var confirmation = upload(operator, row, false);
+        assertThat(confirmation.path("alreadyImported").asBoolean()).isTrue();
+        assertThat(confirmation.path("rows").get(0).path("result").asText()).isEqualTo("SKIPPED");
+        assertThat(upload(operator, row, true).path("alreadyImported").asBoolean()).isTrue();
+        assertThat(upload(operator, row.replace(",100,", ",101,"), true).path("ready").asBoolean()).isFalse();
+        var otherResult = upload(other, row, true);
+        assertThat(otherResult.path("alreadyImported").asBoolean()).isFalse();
+        assertThat(otherResult.path("ready").asBoolean()).isFalse();
+        assertThat(crm(operator, "GET", "/admin/imports", null, 200).size()).isEqualTo(1);
+    }
+
     @Test void serviceScopeDuplicateReviewHandoverAndCompletedRecord() throws Exception {
         var founder = user("workspace-founder", Role.FOUNDER, null);
         var admin = user("workspace-admin", Role.ADMIN, null);
@@ -117,7 +141,9 @@ class CrmAcceptanceTests {
         assertThat(linkedCustomer.path("canRegisterService").asBoolean()).isTrue();
         assertThat(linkedCustomer.path("phone").asText()).isEqualTo("****0021");
         crm(other, "PUT", "/customers/" + customer, company("青禾演示企业", "19900000021"), 403);
-        crm(other, "POST", "/services", service(customer, "SALON"), 201);
+        long second = crm(other, "POST", "/services", service(customer, "SALON"), 201).path("service").path("id").asLong();
+        assertThat(crm(other, "GET", "/customers/" + customer, null, 200).path("customer").path("phone").asText())
+            .isEqualTo("****0021");
         assertThat(crm(head, "GET", "/customers/" + customer, null, 200).path("services").size()).isEqualTo(1);
         assertThat(crm(founder, "GET", "/customers/" + customer, null, 200).path("services").size()).isEqualTo(2);
 
@@ -139,12 +165,25 @@ class CrmAcceptanceTests {
         assertThat(corrected.path("service").path("description").asText()).isEqualTo("补正参访说明");
         assertThat(corrected.path("history").get(0).path("detail").asText()).contains("确认活动安排", "核对接待记录");
 
+        String otherContact = "/customers/" + customer + "/contact-viewers/" + other.getId();
+        crm(other, "PUT", otherContact, null, 403);
+        crm(founder, "PUT", otherContact, null, 204);
+        crm(founder, "DELETE", "/customers/" + customer + "/viewers/" + other.getId(), null, 409);
+        var pending = crm(founder, "GET", "/services/" + second, null, 200);
+        assertThat(pending.path("service").path("canTransfer").asBoolean()).isTrue();
+        assertThat(pending.path("transferCandidates").findValues("id"))
+            .anyMatch(id -> id.asLong() == owner.getId()).noneMatch(id -> id.asLong() == outsider.getId());
+        crm(founder, "POST", "/services/" + second + "/transfer", Map.of("ownerId", owner.getId(), "reason", "创始人安排交接"), 200);
+        assertThat(crm(other, "GET", "/customers/" + customer, null, 200).path("customer").path("phone").asText())
+            .isEqualTo("19900000021");
         crm(founder, "DELETE", "/customers/" + customer + "/viewers/" + other.getId(), null, 204);
         crm(other, "GET", "/customers/" + customer, null, 404);
         crm(other, "GET", "/customers/" + customer + "/orders", null, 404);
         crm(other, "GET", "/services/" + first, null, 404);
         assertThat(crm(other, "GET", "/services", null, 200).isEmpty()).isTrue();
         allow(founder, customer, other);
+        assertThat(crm(other, "GET", "/customers/" + customer, null, 200).path("customer").path("phone").asText())
+            .isEqualTo("****0021");
 
         long task = call(founder, "POST", "/tasks", Map.of(
             "title", "参访跟进", "detail", "整理会后清单", "assigneeId", founder.getId(), "priority", "normal",
@@ -308,12 +347,16 @@ class CrmAcceptanceTests {
             ",,商城个人客户," + phone + "," + operator.getId();
         assertThat(upload(operator, row, true).path("committed").asBoolean()).isTrue();
         assertThat(crm(operator, "POST", "/admin/imports/matches", Map.of("phone", phone), 200).isEmpty()).isTrue();
-        importedCustomer(founder, "商城个人客户", operator);
+        long personId = importedCustomer(founder, "商城个人客户", operator);
+        assertThat(crm(operator, "POST", "/admin/imports/matches", Map.of("phone", phone), 200).isEmpty()).isTrue();
+        var masked = crm(operator, "POST", "/admin/imports/matches", Map.of("name", "商城个人客户"), 200);
+        assertThat(masked.get(0).path("phone").asText()).isEqualTo("****0030");
+        crm(founder, "PUT", "/customers/" + personId + "/contact-viewers/" + operator.getId(), null, 204);
         var matches = crm(operator, "POST", "/admin/imports/matches", Map.of("phone", phone), 200);
         assertThat(matches.size()).isEqualTo(1);
         assertThat(matches.get(0).path("kind").asText()).isEqualTo("PERSON");
         assertThat(matches.get(0).path("name").asText()).isEqualTo("商城个人客户");
-        long personId = matches.get(0).path("id").asLong();
+        assertThat(matches.get(0).path("phone").asText()).isEqualTo(phone);
         crm(founder, "PUT", "/customers/" + personId,
             Map.of("kind", "PERSON", "name", "更新后商城个人客户", "phone", phone), 200);
         crm(founder, "PUT", "/customers/" + companyId, company("更新后商城手机同号企业", phone), 200);
@@ -368,6 +411,98 @@ class CrmAcceptanceTests {
         assertThat(visit.get(0).path("receipts").asLong() - visit.get(0).path("refunds").asLong()).isEqualTo(250_000);
     }
 
+    @Test void disablingEmployeeClearsGrantsAndLeavesPendingServicesForFounder() throws Exception {
+        var founder = user("lifecycle-founder", Role.FOUNDER, null);
+        var admin = user("lifecycle-admin", Role.ADMIN, null);
+        var owner = user("lifecycle-owner", Role.STAFF, founder);
+        var backup = user("lifecycle-backup", Role.STAFF, founder);
+        long customer = companyFor(founder, "员工停用交接客户", "19900000049", owner, backup);
+        String path = "/customers/" + customer;
+        crm(founder, "PUT", path + "/contact-viewers/" + owner.getId(), null, 204);
+        long pending = crm(owner, "POST", "/services", service(customer, "VISIT"), 201).path("service").path("id").asLong();
+        long completed = complete(owner, customer, "VISIT");
+        String oldToken = token(owner);
+        call(admin, "PATCH", "/admin/users/" + owner.getId(), Map.of("disabled", true), 200);
+        var viewers = crm(founder, "GET", path + "/viewers", null, 200);
+        assertThat(viewers.size()).isEqualTo(1);
+        assertThat(viewers.get(0).asLong()).isEqualTo(backup.getId());
+        assertThat(crm(founder, "GET", path + "/contact-viewers", null, 200).isEmpty()).isTrue();
+        assertThat(crm(founder, "GET", "/services/" + pending, null, 200).path("service").path("handoverRequired").asBoolean()).isTrue();
+        assertThat(crm(founder, "GET", "/services/" + completed, null, 200).path("service").path("handoverRequired").asBoolean()).isFalse();
+        call(admin, "PATCH", "/admin/users/" + owner.getId(), Map.of("disabled", false), 200);
+        mvc.perform(get("/api/v1/crm/customers").header("Authorization", oldToken)).andExpect(status().isUnauthorized());
+        crm(users.findById(owner.getId()).orElseThrow(), "GET", path, null, 404);
+        crm(founder, "POST", "/services/" + pending + "/transfer", Map.of("ownerId", backup.getId(), "reason", "账号停用交接"), 200);
+        var transferred = crm(founder, "GET", "/services/" + pending, null, 200).path("service");
+        assertThat(transferred.path("handoverRequired").asBoolean()).isFalse();
+        assertThat(transferred.path("owner").path("id").asLong()).isEqualTo(backup.getId());
+    }
+
+    @Test void outstandingReceivableNeedsAnotherActiveFinanceHandlerBeforeRevocation() throws Exception {
+        var admin = user("finance-handover-admin", Role.ADMIN, null);
+        var founder = user("finance-handover-founder", Role.FOUNDER, null);
+        var main = user("finance-handover-main", Role.STAFF, founder);
+        var backup = user("finance-handover-backup", Role.STAFF, founder);
+        grants(admin, main, "FINANCE");
+        grants(admin, backup, "FINANCE");
+        long customer = companyFor(founder, "未结财务交接客户", "19900000050", main);
+        long sid = complete(founder, customer, "VISIT");
+        String ledger = "/admin/receivables/" + sid;
+        String path = "/customers/" + customer + "/viewers/";
+        crm(main, "PUT", ledger, Map.of("amountCents", 1500), 204);
+        crm(main, "POST", ledger + "/cash", cashInput("RECEIPT", 500, LocalDate.now(ZONE), "部分到账"), 204);
+        crm(founder, "DELETE", path + main.getId(), null, 409);
+        allow(founder, customer, backup);
+        crm(founder, "DELETE", path + main.getId(), null, 204);
+        crm(main, "GET", ledger + "/cash", null, 404);
+        assertThat(crm(backup, "GET", ledger + "/cash", null, 200).size()).isEqualTo(1);
+        crm(founder, "DELETE", path + backup.getId(), null, 409);
+        crm(backup, "POST", ledger + "/cash", cashInput("RECEIPT", 1000, LocalDate.now(ZONE), "尾款到账"), 204);
+        crm(founder, "DELETE", path + backup.getId(), null, 204);
+    }
+
+    @Test void losingTheOnlyFinanceHandlerFlagsTheCustomerUntilAnotherCanAct() throws Exception {
+        var admin = user("unassigned-finance-admin", Role.ADMIN, null);
+        var founder = user("unassigned-finance-founder", Role.FOUNDER, null);
+        var main = user("unassigned-finance-main", Role.STAFF, founder);
+        var backup = user("unassigned-finance-backup", Role.STAFF, founder);
+        grants(admin, main, "FINANCE");
+        grants(admin, backup, "FINANCE");
+        long customer = companyFor(founder, "无人经办财务测试", "19900000052", main);
+        long service = complete(founder, customer, "VISIT");
+        String ledger = "/admin/receivables/" + service;
+        String queue = "/customers/needing-finance-handler";
+        crm(main, "PUT", ledger, Map.of("amountCents", 1000), 204);
+        crm(main, "GET", queue, null, 403);
+        assertThat(crm(founder, "GET", queue, null, 200)).noneMatch(id -> id.asLong() == customer);
+        call(admin, "PATCH", "/admin/users/" + main.getId(), Map.of("disabled", true), 200);
+        assertThat(crm(founder, "GET", queue, null, 200)).anyMatch(id -> id.asLong() == customer);
+        allow(founder, customer, backup);
+        assertThat(crm(founder, "GET", queue, null, 200)).noneMatch(id -> id.asLong() == customer);
+        grants(admin, backup);
+        assertThat(crm(founder, "GET", queue, null, 200)).anyMatch(id -> id.asLong() == customer);
+        grants(admin, backup, "FINANCE");
+        crm(backup, "POST", ledger + "/cash", cashInput("RECEIPT", 1000, LocalDate.now(ZONE), "结清尾款"), 204);
+        grants(admin, backup);
+        assertThat(crm(founder, "GET", queue, null, 200)).noneMatch(id -> id.asLong() == customer);
+    }
+
+    @Test void changingServiceOwnerToAdministratorMarksPendingWorkForHandover() throws Exception {
+        var admin = user("role-handover-admin", Role.ADMIN, null);
+        var founder = user("role-handover-founder", Role.FOUNDER, null);
+        var owner = user("role-handover-owner", Role.STAFF, founder);
+        var backup = user("role-handover-backup", Role.STAFF, founder);
+        long customer = companyFor(founder, "角色变动交接测试", "19900000053", owner, backup);
+        long service = crm(owner, "POST", "/services", service(customer, "VISIT"), 201).path("service").path("id").asLong();
+        String path = "/services/" + service;
+        call(admin, "PATCH", "/admin/users/" + owner.getId(), Map.of("role", "ADMIN", "clearManager", true), 200);
+        assertThat(crm(founder, "GET", path, null, 200).path("service").path("handoverRequired").asBoolean()).isTrue();
+        assertThat(crm(founder, "GET", "/customers/" + customer + "/viewers", null, 200))
+            .noneMatch(id -> id.asLong() == owner.getId());
+        crm(founder, "POST", path + "/transfer", Map.of("ownerId", backup.getId(), "reason", "岗位变化交接"), 200);
+        assertThat(crm(backup, "GET", path, null, 200).path("service").path("owner").path("id").asLong()).isEqualTo(backup.getId());
+    }
+
     @Test void cashHistoryLocksServiceCustomerAndKindEvenAfterAFullRefund() throws Exception {
         var admin = user("cash-scope-admin", Role.ADMIN, null);
         var owner = user("cash-scope-owner", Role.STAFF, null);
@@ -388,6 +523,59 @@ class CrmAcceptanceTests {
         var completed = crm(owner, "PUT", "/services/" + sid + "/status", Map.of("status", "COMPLETED"), 200);
         crm(owner, "POST", "/services/" + sid + "/corrections", Map.of("customerId", other,
             "actualAt", completed.path("service").path("actualAt").asText(), "description", "变更客户", "reason", "录入核查"), 409);
+    }
+
+    @Test void historyFollowsItsOriginalCustomerAfterServiceMoves() throws Exception {
+        var founder = user("history-founder", Role.FOUNDER, null);
+        var admin = user("history-admin", Role.ADMIN, null);
+        var owner = user("history-owner", Role.STAFF, founder);
+        grants(admin, owner, "SERVICE_CORRECT");
+        long original = companyFor(founder, "历史原客户", "19900000061", owner);
+        long destination = companyFor(founder, "历史新客户", "19900000062", owner);
+        long sid = complete(owner, original, "VISIT");
+        String path = "/services/" + sid;
+        var old = crm(owner, "POST", path + "/notes", Map.of("text", "原客户的跟进内容"), 200);
+        crm(owner, "POST", path + "/corrections", Map.of(
+            "customerId", destination, "actualAt", old.path("service").path("actualAt").asText(),
+            "description", "新客户的服务说明", "reason", "核对原客户档案"), 200);
+        crm(owner, "POST", path + "/notes", Map.of("text", "新客户的跟进内容"), 200);
+
+        String grant = "/customers/" + original + "/viewers/" + owner.getId();
+        crm(founder, "DELETE", grant, null, 204);
+        var result = crm(owner, "GET", path, null, 200);
+        assertThat(result.path("service").path("customerId").asLong()).isEqualTo(destination);
+        assertThat(result.path("history").size()).isEqualTo(1);
+        assertThat(result.path("history").get(0).path("detail").asText()).isEqualTo("新客户的跟进内容");
+        assertThat(crm(founder, "GET", path, null, 200).path("history").toString())
+            .contains("原客户的跟进内容", "确认活动安排", "核对原客户档案");
+        allow(founder, original, owner);
+        assertThat(crm(owner, "GET", path, null, 200).path("history").toString())
+            .contains("原客户的跟进内容", "确认活动安排", "新客户的跟进内容");
+    }
+
+    @Test void originalCashSubmitterCanConfirmAfterCustomerRevocation() throws Exception {
+        var admin = user("replay-admin", Role.ADMIN, null);
+        var founder = user("replay-founder", Role.FOUNDER, null);
+        var finance = user("replay-finance", Role.STAFF, founder);
+        var backup = user("replay-backup", Role.STAFF, founder);
+        grants(admin, finance, "FINANCE");
+        grants(admin, backup, "FINANCE");
+        long customer = companyFor(founder, "流水确认客户", "19900000063", finance, backup);
+        long service = complete(founder, customer, "VISIT");
+        String ledger = "/admin/receivables/" + service;
+        crm(finance, "PUT", ledger, Map.of("amountCents", 100_000), 204);
+        var date = LocalDate.now(ZONE);
+        var receipt = cashInput("RECEIPT", 10_000, date, "已入账但未收到确认");
+        crm(finance, "POST", ledger + "/cash", receipt, 204);
+        crm(founder, "DELETE", "/customers/" + customer + "/viewers/" + finance.getId(), null, 204);
+        crm(finance, "GET", ledger + "/cash", null, 404);
+        crm(finance, "POST", ledger + "/cash", receipt, 204);
+        var changed = new HashMap<>(receipt);
+        changed.put("amountCents", 20_000);
+        crm(finance, "POST", ledger + "/cash", changed, 404);
+        var unrecorded = cashInput("RECEIPT", 10_000, date, "未入账");
+        crm(finance, "POST", ledger + "/cash", unrecorded, 404);
+        assertThat(crm(backup, "GET", ledger + "/cash", null, 200).size()).isEqualTo(1);
     }
 
     @Test void simultaneousCashRetriesWriteOnceAndIdenticalNewBookingsRemainIndependent() throws Exception {

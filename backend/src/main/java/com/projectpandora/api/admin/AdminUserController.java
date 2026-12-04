@@ -3,6 +3,7 @@ package com.projectpandora.api.admin;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import com.projectpandora.api.common.ApiException;
+import com.projectpandora.api.crm.CrmAccountLifecycle;
 import com.projectpandora.api.security.AccessService;
 import com.projectpandora.api.user.*;
 import jakarta.validation.Valid;
@@ -25,9 +26,11 @@ public class AdminUserController {
     private final AccessService access;
     private final OrganizationGuard organization;
     private final ViewRequestRepository requests;
+    private final CrmAccountLifecycle crmAccounts;
     public AdminUserController(UserRepository users,PasswordEncoder passwords,AccessService access,
-            OrganizationGuard organization,ViewRequestRepository requests) {
+            OrganizationGuard organization,ViewRequestRepository requests,CrmAccountLifecycle crmAccounts) {
         this.users=users;this.passwords=passwords;this.access=access;this.organization=organization;this.requests=requests;
+        this.crmAccounts=crmAccounts;
     }
     @GetMapping
     public List<AdminUserResponse> list() {
@@ -65,6 +68,13 @@ public class AdminUserController {
         var currentUsers=users.findAll();
         var user=users.findById(id).orElseThrow(()->new ApiException(404,"用户不存在"));
         Role oldRole=user.getRole();Long oldManager=user.getManagerId();boolean oldDisabled=user.isDisabled();
+        boolean disabling=!oldDisabled && Boolean.TRUE.equals(request.disabled);
+        boolean leavingBusiness=oldRole!=Role.ADMIN && request.role==Role.ADMIN;
+        if(disabling || leavingBusiness) {
+            crmAccounts.accountUnavailable(access.currentUser().getId(),id,disabling);
+        } else if(oldRole==Role.FOUNDER && request.role!=null && request.role!=Role.FOUNDER) {
+            crmAccounts.founderDemoted(access.currentUser().getId(),id);
+        }
         if(request.role!=null) user.setRole(request.role);
         if(user.getRole()==Role.ADMIN) user.setDisplayName(ADMIN_TITLE);
         else if(request.displayName!=null || oldRole==Role.ADMIN) user.setDisplayName(availableName(request.displayName,currentUsers,id));
@@ -79,7 +89,9 @@ public class AdminUserController {
             assertAssignableManager(user.getManagerId());
         }
         if(request.disabled!=null) user.setDisabled(request.disabled);
-        if(request.password!=null && !request.password.isBlank()) {user.setPasswordHash(passwords.encode(request.password));user.revokeSessions();}
+        boolean passwordChanged=request.password!=null && !request.password.isBlank();
+        if(passwordChanged) user.setPasswordHash(passwords.encode(request.password));
+        if(passwordChanged || oldDisabled!=user.isDisabled()) user.revokeSessions();
         applyProfileUpdate(user,request);
         validateHierarchy(currentUsers);
         if(oldRole!=user.getRole() || !Objects.equals(oldManager,user.getManagerId()) || oldDisabled!=user.isDisabled()) {
