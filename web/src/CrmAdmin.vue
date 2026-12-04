@@ -165,6 +165,9 @@ function retryCash() {
     if (draft) await submitCash(draft);
   });
 }
+function refreshFinance() {
+  return run(() => Promise.all([getRevenue(), getReceivables()]));
+}
 function saveDue() {
   run(async () => {
     await request(`/admin/receivables/${selectedService.value}`, { method: 'PUT', body: { amountCents: centsFor(due.value) } });
@@ -345,7 +348,7 @@ onMounted(() => activate(tab.value));
     <template v-if="tab === 'finance'">
       <section class="panel crm-block">
         <h2>全公司月度营收汇总</h2>
-        <form class="crm-actions" @submit.prevent="run(() => Promise.all([getRevenue(), getReceivables()]))"><label>月份<input v-model="month" type="month" min="2000-01" max="2099-12" required></label>
+        <form class="crm-actions" @submit.prevent="refreshFinance"><label>月份<input v-model="month" type="month" min="2000-01" max="2099-12" required></label>
           <button class="button secondary" :disabled="busy">查询</button></form>
         <template v-if="revenue">
           <p><strong>{{ revenue.month }} 净实收 {{ money(revenue.net) }}</strong> · 到账 {{ money(revenue.receipts) }} · 退款 {{ money(revenue.refunds) }}</p>

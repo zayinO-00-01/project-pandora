@@ -354,6 +354,8 @@ class CrmWorkspace {
         if ((customerId != previous.customerId() || !kind.equals(previous.kind()))
             && db.number("SELECT COUNT(*) FROM crm_cash WHERE service_id=?", previous.id()) > 0)
             throw conflict("已有收退款流水，不能更换客户或业务类型");
+        if (customerId != previous.customerId() && previous.receivableCents() > 0)
+            throw conflict("此服务已设应收，请先由财务核对并将原应收金额设为 0，再更换客户");
     }
     @Transactional
     public ServiceDetail saveService(Long id, ServiceInput input) {

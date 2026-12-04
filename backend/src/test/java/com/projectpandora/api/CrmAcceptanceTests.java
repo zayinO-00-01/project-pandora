@@ -525,6 +525,52 @@ class CrmAcceptanceTests {
             "actualAt", completed.path("service").path("actualAt").asText(), "description", "变更客户", "reason", "录入核查"), 409);
     }
 
+    @Test void financeMustClearAnUncollectedReceivableBeforeChangingCustomer() throws Exception {
+        var admin = user("due-customer-admin", Role.ADMIN, null);
+        var founder = user("due-customer-founder", Role.FOUNDER, null);
+        var owner = user("due-customer-owner", Role.STAFF, founder);
+        grants(admin, owner, "FINANCE", "SERVICE_CORRECT");
+        long original = companyFor(founder, "应收原企业", "19900000101", owner);
+        long destination = companyFor(founder, "应收新企业", "19900000102", owner);
+        long sid = crm(owner, "POST", "/services", service(original, "VISIT"), 201).path("service").path("id").asLong();
+        String path = "/services/" + sid, ledger = "/admin/receivables/" + sid;
+        crm(owner, "PUT", ledger, Map.of("amountCents", 8_800), 204);
+        crm(owner, "PUT", path, service(destination, "VISIT"), 409);
+        var completed = crm(owner, "PUT", path + "/status", Map.of("status", "COMPLETED"), 200);
+        var correction = Map.of("customerId", destination, "actualAt", completed.path("service").path("actualAt").asText(),
+            "description", "更正服务对象", "reason", "录入对象有误");
+        crm(owner, "POST", path + "/corrections", correction, 409);
+        assertThat(crm(owner, "GET", path, null, 200).path("service").path("customerId").asLong()).isEqualTo(original);
+        crm(owner, "PUT", ledger, Map.of("amountCents", 0), 204);
+        crm(owner, "POST", path + "/corrections", correction, 200);
+        var updated = crm(owner, "GET", path, null, 200).path("service");
+        assertThat(updated.path("customerId").asLong()).isEqualTo(destination);
+        assertThat(updated.path("paymentStatus").asText()).isEqualTo("NOT_APPLICABLE");
+    }
+
+    @Test void lateRefundChecksClosingBalancesRegardlessOfSameDayEntryOrder() throws Exception {
+        var admin = user("refund-date-admin", Role.ADMIN, null);
+        var founder = user("refund-date-founder", Role.FOUNDER, null);
+        var finance = user("refund-date-finance", Role.STAFF, founder);
+        grants(admin, finance, "FINANCE");
+        long customer = companyFor(founder, "退款日期测试", "19900000103", finance);
+        var first = LocalDate.now(ZONE).minusDays(4);
+        for (boolean laterReceiptFirst : List.of(false, true)) {
+            String ledger = "/admin/receivables/" + complete(finance, customer, "VISIT");
+            crm(finance, "PUT", ledger, Map.of("amountCents", 1_000), 204);
+            crm(finance, "POST", ledger + "/cash", cashInput("RECEIPT", 100, first, "首笔到账"), 204);
+            var receipt = cashInput("RECEIPT", 100, first.plusDays(2), "后续到账");
+            var refund = cashInput("REFUND", 90, first.plusDays(2), "后续退款");
+            crm(finance, "POST", ledger + "/cash", laterReceiptFirst ? receipt : refund, 204);
+            crm(finance, "POST", ledger + "/cash", laterReceiptFirst ? refund : receipt, 204);
+            crm(finance, "POST", ledger + "/cash", cashInput("RECEIPT", 100, first.plusDays(3), "再次到账"), 204);
+            crm(finance, "POST", ledger + "/cash", cashInput("REFUND", 100, first.plusDays(1), "补录退款"), 204);
+            crm(finance, "POST", ledger + "/cash", cashInput("REFUND", 1, first, "补录后当天超退"), 409);
+            crm(finance, "POST", ledger + "/cash", cashInput("REFUND", 11, first.plusDays(2), "补录后后续到账前超退"), 409);
+            assertThat(crm(finance, "GET", ledger + "/cash", null, 200).size()).isEqualTo(5);
+        }
+    }
+
     @Test void historyFollowsItsOriginalCustomerAfterServiceMoves() throws Exception {
         var founder = user("history-founder", Role.FOUNDER, null);
         var admin = user("history-admin", Role.ADMIN, null);

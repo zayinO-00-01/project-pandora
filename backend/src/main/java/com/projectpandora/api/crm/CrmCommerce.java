@@ -49,6 +49,7 @@ class CrmCommerce {
     record Revenue(String month, long receipts, long refunds, long net, List<CashSummary> byKind) {}
     record Receivable(long id, String customerName, String kind, long receivableCents, long net) {}
     record CashLine(long id, String direction, long amountCents, LocalDate bookedOn, String note) {}
+    private record DailyCash(LocalDate bookedOn, long net) {}
     record ShopCash(long id, String source, String orderNumber, String product, String direction, long amountCents, LocalDate bookedOn) {}
     record ReceivableInput(Long amountCents) {}
     record CashInput(String direction, Long amountCents, LocalDate bookedOn, String note, UUID requestId) {}
@@ -460,11 +461,12 @@ class CrmCommerce {
         } else if ("REFUND".equals(direction)) {
             if (amount > net) throw conflict("退款不能超过当前实收");
             long balance = 0;
-            for (var line : db.rows(CashLine.class, """
-                SELECT id,direction,amount_cents,booked_on,note FROM crm_cash WHERE service_id=? ORDER BY booked_on,id
+            for (var day : db.rows(DailyCash.class, """
+                SELECT booked_on, SUM(CASE WHEN direction='RECEIPT' THEN amount_cents ELSE -amount_cents END) AS net
+                  FROM crm_cash WHERE service_id=? GROUP BY booked_on ORDER BY booked_on
                 """, serviceId)) {
-                if (line.bookedOn().isAfter(date) && balance < amount) throw conflict("退款日期的实收余额不足");
-                balance += line.direction().equals("RECEIPT") ? line.amountCents() : -line.amountCents();
+                if (day.bookedOn().isAfter(date) && balance < amount) throw conflict("补录后退款当日或之后某天的日末净实收不足");
+                balance += day.net();
             }
         } else throw bad("请选择收款或退款");
         db.write("""
