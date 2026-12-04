@@ -19,6 +19,7 @@ public class DemoOrgBootstrap implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
+        if (args != null && args.containsOption("seed-phase2-demo")) return;
         boolean initialize=users.findByUsername("founder").isEmpty();
         if(!initialize && !extraAccounts) return;
         String hash=passwords.encode("demo1234");
