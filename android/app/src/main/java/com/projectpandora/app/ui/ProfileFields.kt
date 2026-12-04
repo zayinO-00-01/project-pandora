@@ -22,8 +22,7 @@ internal fun profileGenderLabel(value: String?)=when(value?.trim()?.uppercase())
     else->null
 }
 
-internal fun directoryManagerLabel(person: DirectoryContact, viewerId: Long): String {
-    if(person.managerId==viewerId)return "本人"
+internal fun directoryManagerLabel(person: DirectoryContact): String {
     person.managerName?.takeIf {it.isNotBlank()}?.let {return it}
     // Older servers hid both manager fields. Only staff and team leads must reach a department through a manager.
     val previouslyHidden=person.hasManager==null && person.departmentId!=null && person.role in setOf("STAFF","TEAM_LEAD")

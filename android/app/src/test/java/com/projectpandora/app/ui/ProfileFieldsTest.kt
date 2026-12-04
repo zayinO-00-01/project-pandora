@@ -24,10 +24,10 @@ class ProfileFieldsTest {
 
     @Test fun directoryDistinguishesHiddenManagersFromMissingManagers() {
         val colleague=DirectoryContact(8,"staff5","同事","STAFF",null,null,null,null,null,4,"综合管理部")
-        assertEquals("已设置，当前不可查看", directoryManagerLabel(colleague, 7))
-        assertEquals("已设置，当前不可查看", directoryManagerLabel(colleague.copy(hasManager=true), 7))
-        assertEquals("未设置", directoryManagerLabel(colleague.copy(hasManager=false), 7))
-        assertEquals("张予安", directoryManagerLabel(colleague.copy(managerId=5,managerName="张予安"), 7))
-        assertEquals("本人", directoryManagerLabel(colleague.copy(managerId=7,managerName="李思"), 7))
+        assertEquals("已设置，当前不可查看", directoryManagerLabel(colleague))
+        assertEquals("已设置，当前不可查看", directoryManagerLabel(colleague.copy(hasManager=true)))
+        assertEquals("未设置", directoryManagerLabel(colleague.copy(hasManager=false)))
+        assertEquals("张予安", directoryManagerLabel(colleague.copy(managerId=5,managerName="张予安")))
+        assertEquals("李思", directoryManagerLabel(colleague.copy(managerId=7,managerName="李思")))
     }
 }
