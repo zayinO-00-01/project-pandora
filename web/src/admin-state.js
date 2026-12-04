@@ -9,9 +9,7 @@ export const requiresManager = role => ['DEPT_HEAD', 'TEAM_LEAD', 'STAFF'].inclu
 const rank = { FOUNDER: 0, DEPT_HEAD: 1, TEAM_LEAD: 2, STAFF: 3 };
 export function eligibleManagers(users, role, userId) {
   return users.filter(user => !user.disabled && String(user.id) !== String(userId)
-    && rank[user.role] !== undefined && rank[user.role] < rank[role]
-    && (role !== 'DEPT_HEAD' || user.role === 'FOUNDER')
-    && (role !== 'TEAM_LEAD' || user.role === 'DEPT_HEAD'));
+    && rank[user.role] !== undefined && rank[user.role] < rank[role]);
 }
 export function departmentFor(users, person) {
   const byId = users instanceof Map ? users : new Map(users.map(user => [String(user.id), user]));

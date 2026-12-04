@@ -37,7 +37,7 @@ import java.time.format.DateTimeFormatter
     var open by remember {mutableStateOf(false)}
     val format=DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
     val selected=runCatching {LocalDateTime.parse(value,format)}.getOrNull()
-    Column(Modifier.inkReadingSurface(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Text("$label（${if(required)"必选" else "选填"}）",style=MaterialTheme.typography.labelLarge)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             ControlOutlinedButton(onClick={open=true},enabled=enabled,modifier=Modifier.weight(1f).heightIn(min=48.dp)) {
@@ -93,7 +93,7 @@ import java.time.format.DateTimeFormatter
     }
 }
 
-@Composable internal fun TimeWheel(value: Int,max: Int,label: String,modifier: Modifier,onChange: (Int)->Unit) {
+@Composable private fun TimeWheel(value: Int,max: Int,label: String,modifier: Modifier,onChange: (Int)->Unit) {
     val color=MaterialTheme.colorScheme.onSurface.toArgb()
     val callback by rememberUpdatedState(onChange)
     AndroidView(modifier=modifier.height(136.dp),factory={context->NumberPicker(context).apply {
