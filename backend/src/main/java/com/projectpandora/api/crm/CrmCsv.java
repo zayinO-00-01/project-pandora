@@ -7,11 +7,14 @@ import java.util.List;
 final class CrmCsv {
     static final List<String> HEADER = List.of("source", "memberNumber", "orderNumber", "product", "status",
         "amount", "refundAmount", "paidOn", "refundedOn", "name", "phone", "ownerId");
+    static final List<String> MALL_HEADER = List.of("source", "memberNumber", "orderNumber", "product", "status",
+        "amount", "refundAmount", "paidOn", "refundedOn", "name", "phone", "ownerId",
+        "orderAmount", "productDescription", "orderedAt", "membershipExpiresOn");
 
     private CrmCsv() {}
 
     static List<List<String>> read(String csv) {
-        if (csv == null || csv.isBlank() || csv.length() > 128_000) throw bad("请选择不超过 128 KB 的 CSV");
+        if (csv == null || csv.isBlank() || csv.length() > 1_000_000) throw bad("订单导入内容过大或为空");
         if (csv.charAt(0) == '\uFEFF') csv = csv.substring(1);
         List<List<String>> rows = new ArrayList<>();
         List<String> line = new ArrayList<>();
@@ -32,12 +35,17 @@ final class CrmCsv {
                     line = new ArrayList<>();
                     if (ch == '\r' && i + 1 < csv.length() && csv.charAt(i + 1) == '\n') i++;
                 }
-                if (rows.size() > 201 || line.size() > 12) throw bad("CSV 最多 200 条订单，每条 12 列");
+                if (rows.size() > 1001 || line.size() > MALL_HEADER.size()) throw bad("订单行数或列数超过上限");
             } else if (ch == '"' && !closed && field.isEmpty()) quoted = true;
             else if (ch == '"' || closed) throw bad("CSV 引号格式不正确");
             else field.append(ch);
         }
-        if (quoted || rows.size() < 2 || !rows.get(0).equals(HEADER)) throw bad("请按商城订单模板填写 CSV");
+        if (quoted || rows.size() < 2) throw bad("请选择包含订单的有效文件");
+        boolean mall = rows.get(0).equals(MALL_HEADER);
+        if (!mall && !rows.get(0).equals(HEADER)) throw bad("请使用商城订单模板");
+        if (!mall && (rows.size() > 201 || csv.length() > 128_000 || rows.stream().anyMatch(row -> row.size() > HEADER.size())))
+            throw bad("CSV 最多 200 条，每条最多 12 列，大小不超过 128 KB");
+        if (mall && rows.stream().anyMatch(row -> row.size() != MALL_HEADER.size())) throw bad("订单列数不正确");
         return rows.subList(1, rows.size());
     }
 }

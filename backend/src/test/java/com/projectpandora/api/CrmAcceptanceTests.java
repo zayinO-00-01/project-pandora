@@ -30,6 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class CrmAcceptanceTests {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final String HEADER = "source,memberNumber,orderNumber,product,status,amount,refundAmount,paidOn,refundedOn,name,phone,ownerId\n";
+    private static final String MALL_HEADER = HEADER.stripTrailing() + ",orderAmount,productDescription,orderedAt,membershipExpiresOn\n";
     @Autowired MockMvc mvc;
     @Autowired UserRepository users;
     @Autowired JwtService jwt;
@@ -55,6 +56,33 @@ class CrmAcceptanceTests {
     }
     private JsonNode crm(UserEntity user, String method, String path, Object body, int code) throws Exception {
         return call(user, method, "/crm" + path, body, code);
+    }
+    @Test void mallExportBooksOnlyActualPaymentAndKeepsOrderIdentity() throws Exception {
+        var admin = user("mall-admin", Role.ADMIN, null);
+        var founder = user("mall-founder", Role.FOUNDER, null);
+        var operator = user("mall-operator", Role.STAFF, null);
+        grants(admin, operator, "SHOP_IMPORT", "FINANCE");
+        var day = LocalDate.now(ZONE);
+        String tail = ",Excel试读客户,2025550171," + operator.getId() + ",1000,演出商品," + day + "T08:00:00,";
+        String prefix = "mall-export,o-000001,000001,GENERAL,";
+        String unpaid = prefix + "UNPAID,0,,," + tail;
+        assertThat(upload(operator, unpaid, true).path("committed").asBoolean()).isTrue();
+        assertThat(upload(operator, unpaid, true).path("alreadyImported").asBoolean()).isTrue();
+        long customer = importedCustomer(founder, "Excel试读客户", operator);
+        assertThat(crm(operator, "GET", "/customers/" + customer + "/orders", null, 200).get(0).path("status").asText()).isEqualTo("UNPAID");
+        String paid = prefix + "PAID,800,," + day + "," + tail;
+        assertThat(upload(operator, paid, false).path("rows").get(0).path("result").asText()).isEqualTo("UPDATED");
+        assertThat(upload(operator, paid, true).path("committed").asBoolean()).isTrue();
+        assertThat(upload(operator, paid, true).path("alreadyImported").asBoolean()).isTrue();
+        String refunded = prefix + "PARTIAL_REFUND,800,50," + day + "," + day + tail;
+        assertThat(upload(operator, refunded, true).path("committed").asBoolean()).isTrue();
+        var cash = crm(operator, "GET", "/admin/shop-cash?month=" + YearMonth.from(day), null, 200);
+        var amounts = new HashMap<String, Long>();
+        cash.forEach(line -> {
+            if (line.path("orderNumber").asText().equals("000001"))
+                assertThat(amounts.put(line.path("direction").asText(), line.path("amountCents").asLong())).isNull();
+        });
+        assertThat(amounts).containsExactlyInAnyOrderEntriesOf(Map.of("RECEIPT", 80_000L, "REFUND", 5_000L));
     }
     private void grants(UserEntity admin, UserEntity target, String... rights) throws Exception {
         crm(admin, "PUT", "/admin/permissions/" + target.getId(), Map.of("permissions", rights), 200);
@@ -85,7 +113,8 @@ class CrmAcceptanceTests {
         return service;
     }
     private JsonNode upload(UserEntity operator, String row, boolean apply) throws Exception {
-        return crm(operator, "POST", "/admin/imports", Map.of("csv", HEADER + row + "\n", "apply", apply), 200);
+        String header = row.startsWith("mall-export,") ? MALL_HEADER : HEADER;
+        return crm(operator, "POST", "/admin/imports", Map.of("csv", header + row + "\n", "apply", apply), 200);
     }
 
     @Test void onlySubmittingOperatorCanConfirmAnImportBeforeCustomerGrant() throws Exception {

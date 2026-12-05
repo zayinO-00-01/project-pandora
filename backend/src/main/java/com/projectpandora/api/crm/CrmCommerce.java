@@ -19,6 +19,7 @@ import org.springframework.transaction.interceptor.TransactionAspectSupport;
 @Service
 class CrmCommerce {
     private static final int CARD_USES = 6;
+    private static final String MALL_SOURCE = "mall-export";
     private final CrmStore db;
     private final CrmAccess access;
     private final CrmWorkspace work;
@@ -30,8 +31,9 @@ class CrmCommerce {
     }
 
     record Order(long id, String sourceCode, String memberNumber, String externalNumber, long customerId,
-                 long ownerId, String product, long totalCents, LocalDate paidOn, long refundedCents, LocalDate lastRefundOn) {
-        boolean fullyRefunded() { return paidOn != null && refundedCents == totalCents; }
+                 long ownerId, String product, long totalCents, LocalDate paidOn, long refundedCents, LocalDate lastRefundOn,
+                 Long orderAmountCents, String productDescription, LocalDateTime orderedAt, LocalDate membershipExpiresOn) {
+        boolean fullyRefunded() { return paidOn != null && refundedCents > 0 && refundedCents == totalCents; }
         boolean annualCard() { return product.equals("ANNUAL_CARD") && paidOn != null; }
     }
     record CardUse(long id, long serviceId, LocalDateTime usedAt, LocalDateTime reversedAt, String reverseReason) {}
@@ -42,7 +44,8 @@ class CrmCommerce {
     record ImportRow(int row, String memberKey, String orderNumber, String result, String message) {}
     record ImportResult(boolean committed, boolean ready, boolean alreadyImported, List<ImportRow> rows) {}
     private record Incoming(String source, String member, String number, String product, long total, long refund,
-                            LocalDate paidOn, LocalDate refundedOn, CustomerInput customer, long owner) {
+                            LocalDate paidOn, LocalDate refundedOn, CustomerInput customer, long owner,
+                            Long orderAmount, String productDescription, LocalDateTime orderedAt, LocalDate membershipExpiresOn) {
         String memberKey() { return source + ":" + member; }
     }
     record CashSummary(String kind, long receipts, long refunds) {}
@@ -78,20 +81,23 @@ class CrmCommerce {
         return value.toLowerCase(Locale.ROOT);
     }
     private Incoming parse(List<String> cols, Scope scope) {
-        if (cols.size() != CrmCsv.HEADER.size()) throw bad("订单列数不正确");
+        boolean mall = cols.size() == CrmCsv.MALL_HEADER.size();
+        if (!mall && cols.size() != CrmCsv.HEADER.size()) throw bad("订单列数不正确");
+        String source = identifier(cols.get(0), 40);
+        if (mall != MALL_SOURCE.equals(source)) throw bad("请使用与订单来源相符的导入模板");
         String product = cols.get(3), status = cols.get(4);
         if (!Set.of("MEMBERSHIP", "ANNUAL_CARD", "GENERAL").contains(product)) throw bad("商品类型不正确");
         long total = cents(cols.get(5)), refund = cols.get(6).isEmpty() ? 0 : cents(cols.get(6));
         var paid = date(cols.get(7));
         var refunded = date(cols.get(8));
         boolean appropriate = switch (status) {
-            case "UNPAID" -> paid == null && refunded == null && refund == 0;
+            case "UNPAID" -> paid == null && refunded == null && refund == 0 && (!mall || total == 0);
             case "PAID" -> paid != null && refunded == null && refund == 0;
             case "PARTIAL_REFUND" -> paid != null && refunded != null && refund > 0 && refund < total;
-            case "REFUNDED" -> paid != null && refunded != null && refund == total;
+            case "REFUNDED" -> paid != null && refunded != null && refund > 0 && refund == total;
             default -> false;
         };
-        if (!appropriate || total == 0 || (refunded != null && refunded.isBefore(paid)))
+        if (!appropriate || (!mall && total == 0) || (refunded != null && refunded.isBefore(paid)))
             throw bad("请核对订单状态、付款日期、退款日期及金额");
         if (paid != null) bookingDate(paid);
         if (refunded != null) bookingDate(refunded);
@@ -99,8 +105,20 @@ class CrmCommerce {
         try { owner = Long.parseLong(cols.get(11)); }
         catch (NumberFormatException e) { throw bad("请输入有效的负责人编号"); }
         scope.active(owner);
-        return new Incoming(identifier(cols.get(0), 40), identifier(cols.get(1), 80), identifier(cols.get(2), 80),
-            product, total, refund, paid, refunded, CrmWorkspace.clean(new CustomerInput("PERSON", cols.get(9), "", cols.get(10))), owner);
+        Long orderAmount = mall ? cents(cols.get(12)) : null;
+        String description = mall ? required(cols.get(13), 500, "商品信息") : null;
+        LocalDateTime orderedAt = null;
+        if (mall) {
+            try { orderedAt = LocalDateTime.parse(cols.get(14)); }
+            catch (DateTimeParseException e) { throw bad("请核对下单时间"); }
+            bookingDate(orderedAt.toLocalDate());
+            if (paid != null && paid.isBefore(orderedAt.toLocalDate())) throw bad("支付日期不能早于下单日期");
+        }
+        var membershipExpiry = mall && product.equals("MEMBERSHIP") ? date(cols.get(15)) : null;
+        if (membershipExpiry != null && paid != null && membershipExpiry.isBefore(paid)) throw bad("会员到期日不能早于支付日期");
+        return new Incoming(source, identifier(cols.get(1), 80), identifier(cols.get(2), 80), product, total, refund, paid,
+            refunded, CrmWorkspace.clean(new CustomerInput("PERSON", cols.get(9), "", cols.get(10))), owner,
+            orderAmount, description, orderedAt, membershipExpiry);
     }
 
     @Transactional
@@ -109,7 +127,7 @@ class CrmCommerce {
         var scope = access.requiredPermission(CrmAccess.IMPORT);
         var records = CrmCsv.read(input.csv());
         var links = input.links() == null ? Map.<String, Long>of() : input.links();
-        if (links.size() > 200 || links.values().stream().anyMatch(v -> v == null || v <= 0)) throw bad("客户关联无效");
+        if (links.size() > 1000 || links.values().stream().anyMatch(v -> v == null || v <= 0)) throw bad("客户关联无效");
         String fingerprint = importFingerprint(input.csv(), links);
         if (db.number("SELECT COUNT(*) FROM crm_import_receipts WHERE actor_id=? AND fingerprint=?", scope.id(), fingerprint) > 0) {
             // Echo only identifiers from the submitter's own CSV. No live customer or order data is read.
@@ -170,14 +188,17 @@ class CrmCommerce {
         if (old != null) {
             if (!newCustomers.contains(old.customerId()) && !work.canSeeCustomer(scope, old.customerId())) throw missing();
             if (!old.memberNumber().equals(in.member()) || !old.product().equals(in.product())
-                || old.totalCents() != in.total() || old.ownerId() != in.owner()
+                || ((in.orderAmount() == null || old.paidOn() != null) && old.totalCents() != in.total())
+                || !Objects.equals(old.orderAmountCents(), in.orderAmount()) || old.ownerId() != in.owner()
+                || !Objects.equals(old.productDescription(), in.productDescription()) || !Objects.equals(old.orderedAt(), in.orderedAt())
                 || (old.paidOn() != null && !old.paidOn().equals(in.paidOn()))
                 || (link != null && old.customerId() != link)
                 || in.refund() < previousRefund
                 || (old.lastRefundOn() != null && (in.refundedOn() == null || in.refundedOn().isBefore(old.lastRefundOn())))
                 || (in.refund() == previousRefund && !Objects.equals(old.lastRefundOn(), in.refundedOn())))
                 throw conflict("与已导入订单冲突，请核对会员、商品、负责人和历史收退款");
-            if (Objects.equals(old.paidOn(), in.paidOn()) && in.refund() == previousRefund)
+            if (Objects.equals(old.paidOn(), in.paidOn()) && in.refund() == previousRefund
+                && Objects.equals(old.membershipExpiresOn(), in.membershipExpiresOn()))
                 return new ImportRow(index, in.memberKey(), in.number(), "SKIPPED", "相同订单已存在");
         }
         Long customer = db.values(Long.class, "SELECT customer_id FROM crm_shop_members WHERE source_code=? AND member_number=?",
@@ -204,14 +225,16 @@ class CrmCommerce {
         long orderId;
         if (old == null) orderId = db.insert("""
             INSERT INTO crm_orders (source_code,member_number,external_number,customer_id,owner_id,product,
-            total_cents,paid_on,refunded_cents,last_refund_on) VALUES (?,?,?,?,?,?,?,?,?,?)
-            """, in.source(), in.member(), in.number(), customer, in.owner(), in.product(), in.total(), in.paidOn(), in.refund(), in.refundedOn());
+            total_cents,paid_on,refunded_cents,last_refund_on,order_amount_cents,product_description,ordered_at,membership_expires_on)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, in.source(), in.member(), in.number(), customer, in.owner(), in.product(), in.total(), in.paidOn(), in.refund(),
+            in.refundedOn(), in.orderAmount(), in.productDescription(), in.orderedAt(), in.membershipExpiresOn());
         else {
             orderId = old.id();
-            db.write("UPDATE crm_orders SET paid_on=?,refunded_cents=?,last_refund_on=? WHERE id=?",
-                in.paidOn(), in.refund(), in.refundedOn(), orderId);
+            db.write("UPDATE crm_orders SET total_cents=?,paid_on=?,refunded_cents=?,last_refund_on=?,membership_expires_on=? WHERE id=?",
+                in.total(), in.paidOn(), in.refund(), in.refundedOn(), in.membershipExpiresOn(), orderId);
         }
-        if (in.paidOn() != null && (old == null || old.paidOn() == null))
+        if (in.paidOn() != null && in.total() > 0 && (old == null || old.paidOn() == null))
             entry(scope.id(), null, orderId, "RECEIPT", in.total(), in.paidOn(), "商城订单到账");
         if (in.refund() > previousRefund)
             entry(scope.id(), null, orderId, "REFUND", in.refund() - previousRefund, in.refundedOn(), "商城订单退款");
@@ -287,7 +310,8 @@ class CrmCommerce {
     private OrderView orderView(Scope scope, Order order) {
         String status = order.paidOn() == null ? "UNPAID" : order.fullyRefunded() ? "REFUNDED"
             : order.refundedCents() > 0 ? "PARTIAL_REFUND" : "PAID";
-        var expiry = order.paidOn() != null && !"GENERAL".equals(order.product()) ? order.paidOn().plusMonths(12) : null;
+        var expiry = order.paidOn() != null && !"GENERAL".equals(order.product())
+            ? Objects.requireNonNullElse(order.membershipExpiresOn(), order.paidOn().plusMonths(12)) : null;
         var uses = order.annualCard() ? db.rows(CardUse.class, """
             SELECT id,service_id,used_at,reversed_at,reverse_reason FROM crm_card_uses WHERE order_id=? ORDER BY id DESC
             """, order.id()).stream().filter(u -> work.canSeeService(scope, u.serviceId())).toList() : List.<CardUse>of();

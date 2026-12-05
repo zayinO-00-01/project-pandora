@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { api } from './api';
 import { roles } from './admin-state';
 import { cashSubmission } from './cash-submission';
+import MallOrderPreview from './MallOrderPreview.vue';
+import { mallImportRows, mallSheetRows } from './mall-orders';
 
 const props = defineProps({ session: Object, capabilities: Object, users: Array });
 const emit = defineEmits(['expired']);
@@ -53,14 +55,26 @@ function download(blob, name) {
 const members = ref([]);
 
 const csv = ref(''), importResult = ref(null), importHistory = ref([]), demoOwner = ref(null), matching = ref([]);
+const mallRows = ref([]), mallOwner = ref(null);
 const links = ref({});
 const match = reactive({ name: '', phone: '' });
 const choice = reactive({ memberKey: '', customerId: null });
-async function readCsv(event) {
+async function readOrders(event) {
   const file = event.target.files[0];
-  csv.value = ''; importResult.value = null; links.value = {}; choice.memberKey = ''; matching.value = [];
   if (!file) return;
+  csv.value = ''; mallRows.value = []; importResult.value = null; links.value = {}; choice.memberKey = ''; matching.value = [];
+  event.target.value = '';
   await run(async () => {
+    if (/\.xlsx$/i.test(file.name)) {
+      if (file.size > 2_000_000) throw new Error('请选择不超过 2 MB 的 Excel。');
+      const { default: readExcel } = await import('read-excel-file/browser');
+      let sheets;
+      try { sheets = await readExcel(file); }
+      catch { throw new Error('无法读取 Excel，请重新导出 .xlsx 文件。'); }
+      mallRows.value = mallSheetRows(sheets);
+      return;
+    }
+    if (!/\.csv$/i.test(file.name)) throw new Error('请选择商城导出的 .xlsx 文件或项目 CSV。');
     if (file.size > 128000) throw new Error('请选择不超过 128 KB 的 CSV。');
     csv.value = await file.text();
   });
@@ -76,7 +90,20 @@ function demoCsv() {
 }
 function importCsv(apply) {
   run(async () => {
-    const result = await request('/admin/imports', { method: 'POST', body: { csv: csv.value, links: links.value, apply } });
+    const rows = mallRows.value;
+    let content = csv.value;
+    if (rows.length) {
+      if (!mallOwner.value) throw new Error('请选择这批订单的负责人。');
+      const draft = mallImportRows(rows, mallOwner.value);
+      if (draft.issues.length) {
+        importResult.value = { ready: false, rows: draft.issues };
+        error.value = '请根据校验结果补齐订单信息，再重新预览。';
+        return;
+      }
+      content = draft.csv;
+    }
+    const result = await request('/admin/imports', { method: 'POST', body: { csv: content, links: links.value, apply } });
+    if (rows.length) result.rows = result.rows.map(item => ({ ...item, row: rows[item.row - 2].row }));
     importResult.value = result;
     if (result.alreadyImported) {
       success.value = '此批次已由当前账号提交成功，无需再次导入。';
@@ -300,16 +327,27 @@ onMounted(() => activate(tab.value));
 
     <template v-if="tab === 'imports'">
       <div class="panel crm-block">
-        <h2>模拟商城订单</h2>
-        <p>上传 UTF-8 CSV，每次最多 200 条。订单对照确认后再导入。</p>
-        <div class="crm-actions">
-          <label>样例负责人<select v-model="demoOwner" :disabled="busy"><option :value="null">请选择</option>
-            <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}（{{ m.id }}）</option></select></label>
-          <button class="button secondary" :disabled="busy || !demoOwner" @click="demoCsv">下载样例 CSV</button>
+        <h2>商城订单导入</h2>
+        <p>上传商城导出的 Excel，每次最多 1000 条。核对订单后再确认导入。</p>
+        <label>商城订单文件 <input type="file" accept=".xlsx,.csv" :disabled="busy" @change="readOrders"></label>
+        <template v-if="mallRows.length">
+          <div class="crm-actions">
+            <label>订单负责人<select v-model="mallOwner" :disabled="busy" @change="importResult = null"><option :value="null">请选择</option>
+              <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}（{{ m.id }}）</option></select></label>
+            <span>共 {{ mallRows.length }} 条订单</span>
+          </div>
+          <MallOrderPreview :rows="mallRows" :busy="busy" @edit="importResult = null" />
+        </template>
+        <div v-else class="crm-actions">
+          <details>
+            <summary>演示 CSV</summary>
+            <label>样例负责人<select v-model="demoOwner" :disabled="busy"><option :value="null">请选择</option>
+              <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}（{{ m.id }}）</option></select></label>
+            <button class="button secondary" :disabled="busy || !demoOwner" @click="demoCsv">下载样例 CSV</button>
+          </details>
         </div>
-        <label>订单 CSV <input type="file" accept=".csv,text/csv" :disabled="busy" @change="readCsv"></label>
         <div class="crm-actions">
-          <button class="button secondary" :disabled="busy || !csv" @click="importCsv(false)">预览订单</button>
+          <button class="button secondary" :disabled="busy || (!csv && !(mallRows.length && mallOwner))" @click="importCsv(false)">预览订单</button>
           <button class="button primary" :disabled="busy || !importResult?.ready || importResult.committed || importResult.alreadyImported" @click="importCsv(true)">确认导入</button>
         </div>
         <div v-if="importResult" class="table-scroll">
@@ -334,7 +372,7 @@ onMounted(() => activate(tab.value));
         <label>选择档案<select v-model="choice.customerId"><option :value="null">请选择</option>
           <option v-for="m in matching" :key="m.id" :value="m.id">#{{ m.id }} {{ m.name }} {{ m.contactName }} {{ m.phone }}</option></select></label>
         <form class="crm-actions" @submit.prevent="bindCustomer">
-          <label>预览中的会员匹配键<input v-model="choice.memberKey" placeholder="例如 demo:m001" required maxlength="121"></label>
+          <label>预览中的会员匹配键<input v-model="choice.memberKey" placeholder="复制订单预览中的匹配键" required maxlength="121"></label>
           <button class="button primary" :disabled="!choice.customerId">选为导入关联</button>
         </form>
       </fieldset>
