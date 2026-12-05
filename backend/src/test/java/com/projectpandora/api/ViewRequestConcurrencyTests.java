@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.projectpandora.api.user.UserRepository;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -23,6 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class ViewRequestConcurrencyTests {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
+    @Autowired UserRepository users;
     private static final AtomicInteger sequence=new AtomicInteger();
     JsonNode login(String name) throws Exception {
         return json.readTree(mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
@@ -83,8 +85,9 @@ class ViewRequestConcurrencyTests {
         var outcomes=race(approve,disable);assertThat(outcomes.get(0)).isIn(200,409);assertThat(outcomes.get(1)).isEqualTo(200);
         mvc.perform(patch("/api/v1/admin/users/"+staff.get("userId").asLong()).header("Authorization",token(admin))
             .contentType(MediaType.APPLICATION_JSON).content("{\"disabled\":false}")).andExpect(status().isOk());
-        mvc.perform(get("/api/v1/logs").param("userId",manager.get("userId").asText()).header("Authorization",token(staff))).andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/view-requests").header("Authorization",token(staff))).andExpect(status().isOk())
+        var newSession=login(users.findById(staff.get("userId").asLong()).orElseThrow().getUsername());
+        mvc.perform(get("/api/v1/logs").param("userId",manager.get("userId").asText()).header("Authorization",token(newSession))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/view-requests").header("Authorization",token(newSession))).andExpect(status().isOk())
             .andExpect(jsonPath("$[0].status").value("revoked"));
     }
     @Test void concurrentTrimmedUsernamesReturnOneCreationAndOneClientError() throws Exception {

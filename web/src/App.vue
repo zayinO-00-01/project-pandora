@@ -19,7 +19,7 @@ const dirty = computed(() => JSON.stringify(form) !== baseline.value);
 const isAdmin = computed(() => session.value?.role === 'ADMIN');
 const crmAccess = ref(null), crmAccessError = ref('');
 const hasCrmWeb = computed(() => crmAccess.value?.revenue ||
-  crmAccess.value?.permissions.some(code => ['SHOP_IMPORT', 'FINANCE', 'CONTRACTS', 'CUSTOMER_REVIEW'].includes(code)));
+  crmAccess.value?.permissions.some(code => ['SHOP_IMPORT', 'FINANCE', 'CONTRACTS'].includes(code)));
 const activeTab = ref('accounts');
 const notices = ref([]), noticeLoading = ref(false), noticeSaving = ref(false), noticeError = ref(''), noticeSuccess = ref('');
 const emptyNotice = () => ({ id: null, title: '', content: '', sortOrder: 0, enabled: true });
