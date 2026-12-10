@@ -17,8 +17,8 @@ import com.projectpandora.app.data.*
 
 @Composable fun RelatedTaskList(state: AppState,model: PandoraViewModel) {
     val me=state.session ?: return
-    var query by rememberSaveable(me.userId,state.taskLabelFilter?.id) {mutableStateOf("")}
-    var filter by rememberSaveable(me.userId,state.taskLabelFilter?.id) {mutableStateOf("all")}
+    var query by rememberSaveable(me.server,me.userId,state.taskLabelFilter?.id) {mutableStateOf("")}
+    var filter by rememberSaveable(me.server,me.userId,state.taskLabelFilter?.id) {mutableStateOf(TaskOwnership.ALL.name)}
     val prefs=androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("task-pins",0)
     val pinKey=me.server+":"+me.userId
     var pins by remember(pinKey) {mutableStateOf(prefs.getStringSet(pinKey,emptySet()).orEmpty().toSet())}
@@ -28,10 +28,12 @@ import com.projectpandora.app.data.*
         prefs.edit().putStringSet(pinKey,pins).apply()
     }
     val selectedLabel=state.taskLabelFilter
-    val tasks=relatedTasks(state.tasks,me.userId).filter {
+    val term=query.trim()
+    val ownership=TaskOwnership.entries.firstOrNull {it.name==filter} ?: TaskOwnership.ALL
+    val tasks=visibleRelatedTasks(state.tasks,me.userId,ownership).filter {
         (selectedLabel==null || contentTags(state,"task",it.id,it.label).any {label->label.id==selectedLabel.id}) &&
-        (filter!="created" || it.createdBy==me.userId) && (filter!="assigned" || it.isResponsible(me.userId)) &&
-        (query.isBlank() || it.title.contains(query.trim(),true) || it.assigneeName.contains(query.trim(),true))
+        (term.isEmpty() || it.id.toString()==term.removePrefix("#") || it.title.contains(term,true) ||
+            it.creatorName.contains(term,true) || it.assigneeName.contains(term,true))
     }.sortedByDescending {it.id.toString() in pins}
     Column(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
@@ -39,9 +41,9 @@ import com.projectpandora.app.data.*
             ControlButton(onClick=model::openDispatch,enabled=!state.saving) {Text("创建任务")}
         }
         Text("与我相关的任务",style=MaterialTheme.typography.titleLarge)
-        OutlinedTextField(query,{query=it},singleLine=true,label={Text("搜索任务或责任人")},modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(query,{query=it},singleLine=true,label={Text("搜索任务、编号或人员")},modifier=Modifier.fillMaxWidth())
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            listOf("all" to "全部","assigned" to "我负责的","created" to "我创建的").forEach {(key,label)->FilterChip(selected=filter==key,onClick={filter=key},label={Text(label)})}
+            TaskOwnership.entries.forEach {option->FilterChip(selected=ownership==option,onClick={filter=option.name},label={Text(option.label)})}
         }
         if(selectedLabel!=null)InputChip(selected=true,onClick=model::clearTaskLabelFilter,label={Text(selectedLabel.name)},
             trailingIcon={Text("×",Modifier.semantics {contentDescription="清除标签筛选"})})
@@ -63,7 +65,11 @@ import com.projectpandora.app.data.*
                                 modifier=Modifier.semantics {contentDescription=(if(pinned)"取消置顶：" else "置顶：")+task.title}) {
                                 Text(if(pinned)"★" else "☆")
                             }
-                        };Column(Modifier.width(200.dp)) {TaskCell(task.title,200);CompactLabelRow(contentTags(state,"task",task.id,task.label),Modifier.padding(start=8.dp,top=4.dp,end=8.dp),compact=true,onClick=if(state.saving)null else model::openTaskLabel)};TaskCell(dueLabel(task.dueAt),155)
+                        };Column(Modifier.width(200.dp)) {
+                            TaskCell(task.title,200)
+                            TaskCell("任务 #${task.id} · 创建人 ${task.creatorName}",200)
+                            CompactLabelRow(contentTags(state,"task",task.id,task.label),Modifier.padding(start=8.dp,top=4.dp,end=8.dp),compact=true,onClick=if(state.saving)null else model::openTaskLabel)
+                        };TaskCell(dueLabel(task.dueAt),155)
                         Box(Modifier.width(110.dp).padding(horizontal=8.dp)) {TaskPriorityText(task.priority,onLabel=false)}
                         TaskCell(taskFeedbackLabel(task),110);TaskCell(task.progressNote.ifBlank {"暂无进度说明"},230);TaskCell(task.assigneeName,160)
                     }}

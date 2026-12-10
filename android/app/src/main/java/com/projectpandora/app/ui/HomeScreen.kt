@@ -25,7 +25,8 @@ import com.projectpandora.app.data.*
     var showCompanyExamples by remember {mutableStateOf(false)}
     val companyExamples=state.developmentPreview || (BuildConfig.DEBUG && showCompanyExamples)
     val company=if(companyExamples)CompanyPriorityExamples.items else state.panels?.companyImportant.orEmpty().sortedBy {it.sortOrder}
-    val dispatch=orderedTasks(state.tasks.filter {it.isResponsible(state.session?.userId) && taskIsApproved(it) && !it.deleted}).map {PanelItem(it.id,it.title,null,null)}
+    val assigned=visibleBoardTasks(state.tasks,state.session?.userId)
+    val dispatch=assigned.map {PanelItem(it.id,it.title,null,null)}
     var tagging by remember {mutableStateOf<Pair<String,Long>?>(null)}
     var chosen by remember {mutableStateOf<List<Long>>(emptyList())}
     fun tags(kind: String,id: Long,fallback: WorkLabel?=null)=state.contentLabels.firstOrNull {it.kind==kind && it.contentId==id}?.labels ?: listOfNotNull(fallback)
@@ -43,7 +44,6 @@ import com.projectpandora.app.data.*
         LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp)) {
             item {BackdropTextButton(onClick={selectedPanel=null}) {Text("返回首页")}}
             item {Text("任务看板",style=MaterialTheme.typography.titleLarge)}
-            val assigned=orderedTasks(state.tasks.filter {it.isResponsible(state.session?.userId) && taskIsApproved(it) && !it.deleted})
             if(assigned.isEmpty())item {Text("暂无派发任务")}
             assigned.forEach {task->item(key=task.id) {TaskSummary(task,!state.saving,contentTags(state,"task",task.id,task.label),onLabelClick=if(state.saving)null else model::openTaskLabel) {model.openTask(task.id)}}}
         }
@@ -101,6 +101,7 @@ import com.projectpandora.app.data.*
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 taskReviewLabel(task.reviewStatus)?.let {Text(it,style=MaterialTheme.typography.labelSmall)}
                 Text(task.title,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text("任务 #${task.id} · 创建人 ${task.creatorName}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {TaskPriorityText(task.priority,onLabel=false);Text("${task.assigneeName} · ${taskFeedbackLabel(task)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 CompactLabelRow(tags,compact=true,onClick=onLabelClick)
             }

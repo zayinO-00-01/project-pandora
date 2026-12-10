@@ -283,6 +283,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
     }
     private fun restore(old: Session) {
         if(old.role !in AppRoles.business) {store.clearSession();mutable.update {it.copy(authError="系统管理员请使用 Web 管理端")};return}
+        val gen=generation
         mutable.update { it.copy(busyLogin=true) }
         viewModelScope.launch {
             try {
@@ -291,26 +292,32 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
                     if(me.id!=old.userId)throw ApiException(401,"账号已失效，请重新登录")
                     old.copy(role=me.role,displayName=me.displayName)
                 }
-                activate(restored)
+                if(gen==generation)activate(restored)
             } catch (e: CancellationException) { throw e }
               catch (e: Exception) {
-                if(e is ApiException && e.status==401)store.clearSession()
-                mutable.update {it.copy(authError=message(e),busyLogin=false)}
+                if(gen==generation) {
+                    if(e is ApiException && e.status==401)store.clearSession()
+                    mutable.update {it.copy(authError=message(e),busyLogin=false)}
+                }
             }
         }
     }
     fun login(server: String, username: String, password: String) {
-        if(state.value.busyLogin)return
+        if(state.value.busyLogin || state.value.session!=null)return
         val normalized=try {ServerAddress.normalize(server)} catch(e: IllegalArgumentException) {
             mutable.update {it.copy(authError=e.message)};return
         }
         if(username.isBlank() || password.isBlank()) {
             mutable.update {it.copy(authError="请输入账号和密码")};return
         }
+        val gen=generation
         mutable.update {it.copy(busyLogin=true,authError=null,server=server,username=username.trim())}
         viewModelScope.launch {
-            try {activate(withContext(Dispatchers.IO) { ApiClient(normalized).login(username.trim(),password) })}
-            catch(e: Exception) {mutable.update {it.copy(busyLogin=false,authError=message(e))}}
+            try {
+                val session=withContext(Dispatchers.IO) { ApiClient(normalized).login(username.trim(),password) }
+                if(gen==generation)activate(session)
+            } catch(e: CancellationException) {throw e}
+              catch(e: Exception) {if(gen==generation)mutable.update {it.copy(busyLogin=false,authError=message(e))}}
         }
     }
     private fun activate(session: Session) {
@@ -594,6 +601,16 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         }
     }
     fun closeDispatch() {if(!state.value.saving)mutable.update {it.copy(dispatchOpen=false)}}
+    fun useTaskRoleExample() {
+        val current=state.value
+        val me=current.session ?: return
+        if(current.saving || current.developmentPreview || !current.dispatchOpen)return
+        val draft=current.dispatchEditor ?: return
+        val example=taskRoleExample(me.role) ?: return
+        val filled=prefillTaskExample(draft,example) ?: return
+        store.saveDispatchBuffer(filled)
+        mutable.update {it.copy(dispatchEditor=filled,dispatchError=null)}
+    }
     fun toggleDispatchAssignee(id: Long) {
         val draft=state.value.dispatchEditor ?: return
         if(state.value.saving || draft.taskId!=null)return
