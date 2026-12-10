@@ -1,5 +1,7 @@
 package com.projectpandora.app.data
 
+import android.os.SystemClock
+
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
@@ -60,13 +62,21 @@ class ApiClient(address: String) {
     private inline fun <reified T> crmList(session: Session, path: String): List<T> =
         request("/crm$path", "GET", null, session, object : TypeToken<List<T>>() {}.type)
     internal fun crmMembers(session: Session): List<CrmMember> = crmList(session, "/members")
-    internal fun crmCustomers(session: Session): List<CrmCustomer> = crmList(session, "/customers")
+    internal fun crmCustomers(session: Session): List<CrmCustomer> {
+        val started = SystemClock.elapsedRealtime()
+        return crmList<CrmCustomer>(session, "/customers").map { it.anchorGrant(started) }
+    }
     internal fun crmCustomersNeedingFinanceHandler(session: Session): List<Long> =
         crmList(session, "/customers/needing-finance-handler")
     internal fun crmServices(session: Session): List<CrmService> = crmList(session, "/services")
     internal fun crmOrders(session: Session, id: Long): List<CrmOrder> = crmList(session, "/customers/$id/orders")
-    internal fun crmCustomer(session: Session, id: Long): CrmCustomerDetail =
-        request("/crm/customers/$id", "GET", null, session, CrmCustomerDetail::class.java)
+    internal fun crmCustomer(session: Session, id: Long): CrmCustomerDetail {
+        val started = SystemClock.elapsedRealtime()
+        val detail = request<CrmCustomerDetail>("/crm/customers/$id", "GET", null, session, CrmCustomerDetail::class.java)
+        return detail.copy(customer = detail.customer.anchorGrant(started))
+    }
+    private fun CrmCustomer.anchorGrant(started: Long) = if (grantEndsAt == null) this else
+        copy(localGrantDeadline = started + (grantRemainingMillis ?: 0L).coerceIn(0L, Long.MAX_VALUE - started))
     internal fun crmCustomerViewers(session: Session, id: Long): List<Long> =
         crmList(session, "/customers/$id/viewers")
     internal fun setCrmCustomerViewer(session: Session, id: Long, userId: Long, granted: Boolean) =
@@ -77,8 +87,18 @@ class ApiClient(address: String) {
         requestVoid("/crm/customers/$id/contact-viewers/$userId", if (granted) "PUT" else "DELETE", session)
     internal fun crmService(session: Session, id: Long): CrmServiceDetail =
         request("/crm/services/$id", "GET", null, session, CrmServiceDetail::class.java)
-    internal fun saveCrmCustomer(session: Session, id: Long?, input: CrmCustomerInput): CrmCustomer =
-        request("/crm/customers" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmCustomer::class.java)
+    internal fun crmCustomerProfileSupported(session: Session): Boolean =
+        request<CrmCapabilities>("/crm/capabilities", "GET", null, session, CrmCapabilities::class.java).customerProfileVersion >= 1
+    internal fun crmCustomerProfileGrants(session: Session, id: Long): List<CrmProfileGrant> =
+        crmList(session, "/customers/$id/grants")
+    internal fun setCrmCustomerProfileGrant(session: Session, id: Long, grant: CrmProfileGrant) =
+        requestVoid("/crm/customers/$id/grants", "PUT", session, grant)
+    internal fun revokeCrmCustomerProfileGrant(session: Session, id: Long, userId: Long) =
+        requestVoid("/crm/customers/$id/grants/$userId", "DELETE", session)
+    internal fun saveCrmCustomer(session: Session, id: Long?, input: CrmCustomerInput): CrmCustomer {
+        check(crmCustomerProfileSupported(session)) { "服务器尚不支持完整客户档案，请先更新后端再保存" }
+        return request("/crm/customers" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmCustomer::class.java)
+    }
     internal fun saveCrmService(session: Session, id: Long?, input: CrmServiceInput): CrmServiceDetail =
         request("/crm/services" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmServiceDetail::class.java)
     internal fun crmServiceStatus(session: Session, id: Long, status: String, actualAt: String?): CrmServiceDetail =
@@ -245,7 +265,7 @@ class ApiClient(address: String) {
         require(id>0) {"无效的日志编号"}
         return request("/logs/$id/submit","POST",null,session,WorkLog::class.java)
     }
-    private fun requestVoid(path: String, method: String, session: Session) {
+    private fun requestVoid(path: String, method: String, session: Session, body: Any? = null) {
         if(session.role !in AppRoles.business)throw ApiException(403,"此账号不能使用 App 业务接口")
         require(session.server==server) {"服务器已改变，请重新登录"}
         val connection=URI(server+path).toURL().openConnection() as HttpURLConnection
@@ -255,6 +275,11 @@ class ApiClient(address: String) {
             connection.requestMethod=method
             connection.setRequestProperty("Accept","application/json")
             connection.setRequestProperty("Authorization","Bearer ${session.token}")
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(json.toJson(body).toByteArray(Charsets.UTF_8)) }
+            }
             val status=connection.responseCode
             if(status !in 200..299) {
                 val response=connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use {it.readText()} ?: ""

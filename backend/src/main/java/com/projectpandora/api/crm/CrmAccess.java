@@ -26,7 +26,7 @@ class CrmAccess {
     }
 
     record Member(long id, String name) {}
-    record Capabilities(boolean administrator, boolean revenue, Set<String> permissions) {}
+    record Capabilities(boolean administrator, boolean revenue, Set<String> permissions, int customerProfileVersion) {}
     record Scope(long id, Role role, Set<String> permissions, Map<Long, UserEntity> users) {
         boolean founder() { return role == Role.FOUNDER; }
         boolean may(String permission) { return permissions.contains(permission); }
@@ -82,7 +82,7 @@ class CrmAccess {
         var me = access.currentUser();
         var permissions = me.getRole() == Role.ADMIN ? Set.<String>of() : permissions(me.getId());
         boolean revenue = me.getRole() == Role.FOUNDER || permissions.contains(FINANCE) || permissions.contains(REVENUE);
-        return new Capabilities(me.getRole() == Role.ADMIN, revenue, permissions);
+        return new Capabilities(me.getRole() == Role.ADMIN, revenue, permissions, 1);
     }
     List<Member> members() {
         var scope = business();
