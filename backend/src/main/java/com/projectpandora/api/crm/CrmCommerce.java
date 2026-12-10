@@ -147,7 +147,7 @@ class CrmCommerce {
             Incoming order = null;
             try {
                 order = parse(cols, scope);
-                rows.add(process(index, scope, order, links.get(order.memberKey()), newCustomers));
+                rows.add(process(index, scope, order, links.get(order.memberKey()), newCustomers, input.apply()));
             } catch (ApiException e) {
                 rows.add(new ImportRow(index, order == null ? "" : order.memberKey(),
                     cols.size() > 2 ? optional(cols.get(2).substring(0, Math.min(80, cols.get(2).length())), 80, "订单号") : "",
@@ -181,7 +181,7 @@ class CrmCommerce {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
     }
-    private ImportRow process(int index, Scope scope, Incoming in, Long link, java.util.Set<Long> newCustomers) {
+    private ImportRow process(int index, Scope scope, Incoming in, Long link, Set<Long> newCustomers, boolean apply) {
         var old = db.one(Order.class, "SELECT * FROM crm_orders WHERE source_code=? AND external_number=?",
             in.source(), in.number()).orElse(null);
         long previousRefund = old == null ? 0 : old.refundedCents();
@@ -203,6 +203,7 @@ class CrmCommerce {
         }
         Long customer = db.values(Long.class, "SELECT customer_id FROM crm_shop_members WHERE source_code=? AND member_number=?",
             in.source(), in.member()).stream().findFirst().orElse(null);
+        if (customer != null && !newCustomers.contains(customer) && !work.canSeeCustomer(scope, customer)) throw missing();
         if (customer != null && link != null && !customer.equals(link)) throw conflict("会员已关联客户，不能改绑");
         if (customer == null) {
             if (link != null) {
@@ -211,16 +212,16 @@ class CrmCommerce {
                 if (!picked.kind().equals("PERSON")) throw bad("商城会员只能关联个人档案");
                 customer = link;
             } else {
-                if (!work.duplicates(in.customer(), 0).isEmpty())
+                var duplicates = work.duplicates(in.customer(), 0);
+                if (duplicates.stream().anyMatch(c -> newCustomers.contains(c.id()) || work.canSeeFullContact(scope, c.id())))
                     throw conflict("疑似已有档案，请核对后明确选择已有客户");
+                // Preview does not confirm matches that use contact details the operator cannot see.
+                if (apply && !duplicates.isEmpty()) throw conflict("暂不能导入，请由创始人核对客户档案");
                 customer = work.insertCustomer(in.customer(), in.owner());
                 newCustomers.add(customer);
             }
             db.write("INSERT INTO crm_shop_members (source_code,member_number,customer_id) VALUES (?,?,?)",
                 in.source(), in.member(), customer);
-        }
-        else if (!newCustomers.contains(customer) && !work.canSeeCustomer(scope, customer)) {
-            throw missing();
         }
         long orderId;
         if (old == null) orderId = db.insert("""
@@ -329,10 +330,10 @@ class CrmCommerce {
         db.lock();
         var scope = access.business();
         var service = work.ownedService(scope, serviceId);
-        var order = db.one(Order.class, "SELECT * FROM crm_orders WHERE id=?", orderId).orElseThrow(CrmStore::missing);
+        var order = db.one(Order.class, "SELECT * FROM crm_orders WHERE id=? AND customer_id=?", orderId, service.customerId())
+            .orElseThrow(CrmStore::missing);
         boolean seesOrder = scope.maySeeOwner(order.ownerId());
-        if (!order.annualCard() || service.customerId() != order.customerId()
-            || !service.kind().equals("SHOW") || !service.status().equals("COMPLETED")) {
+        if (!order.annualCard() || !service.kind().equals("SHOW") || !service.status().equals("COMPLETED")) {
             if (!seesOrder) throw missing();
             throw bad("只可核销该客户已完成的观演服务");
         }

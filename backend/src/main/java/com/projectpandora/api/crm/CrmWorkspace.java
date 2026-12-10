@@ -42,6 +42,7 @@ class CrmWorkspace {
                        String paymentStatus, boolean editable, boolean canTransfer, boolean canCorrect, boolean handoverRequired) {}
     record Event(long id, Long customerId, long actorId, String eventType, String detail, LocalDateTime recordedAt) {}
     record EventView(long id, String actor, String eventType, String detail, LocalDateTime recordedAt) {}
+    record ServiceTask(long taskId, Long customerId) {}
     record TaskLink(long id, String title) {}
     record ServiceDetail(ServiceView service, List<EventView> history, List<TaskLink> tasks, List<Member> transferCandidates) {}
     record CustomerDetail(CustomerView customer, List<ServiceView> services) {}
@@ -225,6 +226,10 @@ class CrmWorkspace {
             if (!canSeeCustomer(userId, customerId)) {
                 db.write("INSERT INTO crm_customer_visibility (customer_id,user_id,granted_by) VALUES (?,?,?)",
                     customerId, userId, scope.id());
+                db.write("""
+                    UPDATE crm_services SET handover_required=FALSE
+                    WHERE customer_id=? AND owner_id=? AND status='PENDING' AND handover_required=TRUE
+                    """, customerId, userId);
                 db.audit(scope.id(), "CUSTOMER_GRANT", "customer=" + customerId + "; user=" + userId);
             }
         } else if (canSeeCustomer(userId, customerId)) {
@@ -312,8 +317,9 @@ class CrmWorkspace {
         var events = db.rows(Event.class, "SELECT * FROM crm_service_events WHERE service_id=? ORDER BY id DESC", id).stream()
             .filter(e -> scope.founder() || (e.customerId() != null && all.customerGrants().containsKey(e.customerId())))
             .map(e -> new EventView(e.id(), scope.name(e.actorId()), e.eventType(), e.detail(), e.recordedAt())).toList();
-        var links = db.values(Long.class, "SELECT task_id FROM crm_service_tasks WHERE service_id=? ORDER BY task_id", id).stream()
-            .flatMap(taskId -> tasks.readableDetail(taskId).stream()).map(t -> new TaskLink(t.id(), t.title())).toList();
+        var links = db.rows(ServiceTask.class, "SELECT task_id,customer_id FROM crm_service_tasks WHERE service_id=? ORDER BY task_id", id).stream()
+            .filter(link -> scope.founder() || (link.customerId() != null && all.customerGrants().containsKey(link.customerId())))
+            .flatMap(link -> tasks.readableDetail(link.taskId()).stream()).map(t -> new TaskLink(t.id(), t.title())).toList();
         var candidates = canTransfer(scope, row) ? transferCandidates(scope, row) : List.<Member>of();
         return new ServiceDetail(view(scope, all, row, customer(row.customerId())), events, links, candidates);
     }
@@ -357,6 +363,10 @@ class CrmWorkspace {
         if (customerId != previous.customerId() && previous.receivableCents() > 0)
             throw conflict("此服务已设应收，请先由财务核对并将原应收金额设为 0，再更换客户");
     }
+    private static void checkDescription(ServiceRow previous, long customerId, String description) {
+        if (customerId != previous.customerId() && key(previous.description()).equals(key(description)))
+            throw conflict("更换客户时请填写新客户的服务说明");
+    }
     @Transactional
     public ServiceDetail saveService(Long id, ServiceInput input) {
         db.lock();
@@ -382,6 +392,9 @@ class CrmWorkspace {
             event(id, input.customerId(), scope, "CREATED", "登记服务");
         } else {
             checkCashClassification(previous, input.customerId(), input.kind());
+            checkDescription(previous, input.customerId(), text);
+            if (input.customerId() != previous.customerId())
+                event(id, previous.customerId(), scope, "UPDATED", "原说明：" + previous.description());
             db.write("UPDATE crm_services SET customer_id=?,kind=?,scheduled_at=?,description=? WHERE id=?",
                 input.customerId(), input.kind(), date, text, id);
             db.write("DELETE FROM crm_service_members WHERE service_id=?", id);
@@ -433,7 +446,7 @@ class CrmWorkspace {
         var row = owned(scope, id);
         if (tasks.readableDetail(taskId).isEmpty()) throw missing();
         if (db.number("SELECT COUNT(*) FROM crm_service_tasks WHERE service_id=? AND task_id=?", id, taskId) == 0) {
-            db.write("INSERT INTO crm_service_tasks (service_id,task_id) VALUES (?,?)", id, taskId);
+            db.write("INSERT INTO crm_service_tasks (service_id,task_id,customer_id) VALUES (?,?,?)", id, taskId, row.customerId());
             event(id, row.customerId(), scope, "TASK_LINKED", "关联了跟进任务");
         }
         return serviceDetail(scope, id);
@@ -461,6 +474,7 @@ class CrmWorkspace {
         if ((changedCustomer || !date.equals(row.actualAt())) && db.number("SELECT COUNT(*) FROM crm_card_uses WHERE service_id=?", id) > 0)
             throw conflict("已登记年卡使用的服务不能更改客户或实际时间");
         checkCashClassification(row, customer, row.kind());
+        checkDescription(row, customer, text);
         event(id, row.customerId(), scope, "CORRECTED", "原因：" + reason + "\n原客户编号：" + row.customerId() + "\n原负责人编号：" + row.ownerId()
             + "\n原实际时间：" + row.actualAt() + "\n原说明：" + row.description());
         db.write("UPDATE crm_services SET customer_id=?,owner_id=?,actual_at=?,description=? WHERE id=?", customer, owner, date, text, id);

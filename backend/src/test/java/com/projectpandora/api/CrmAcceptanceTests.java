@@ -460,7 +460,10 @@ class CrmAcceptanceTests {
         assertThat(crm(founder, "GET", "/services/" + completed, null, 200).path("service").path("handoverRequired").asBoolean()).isFalse();
         call(admin, "PATCH", "/admin/users/" + owner.getId(), Map.of("disabled", false), 200);
         mvc.perform(get("/api/v1/crm/customers").header("Authorization", oldToken)).andExpect(status().isUnauthorized());
-        crm(users.findById(owner.getId()).orElseThrow(), "GET", path, null, 404);
+        var reenabled = users.findById(owner.getId()).orElseThrow();
+        crm(reenabled, "GET", path, null, 404);
+        allow(founder, customer, reenabled);
+        assertThat(crm(founder, "GET", "/services/" + pending, null, 200).path("service").path("handoverRequired").asBoolean()).isFalse();
         crm(founder, "POST", "/services/" + pending + "/transfer", Map.of("ownerId", backup.getId(), "reason", "账号停用交接"), 200);
         var transferred = crm(founder, "GET", "/services/" + pending, null, 200).path("service");
         assertThat(transferred.path("handoverRequired").asBoolean()).isFalse();
@@ -609,7 +612,14 @@ class CrmAcceptanceTests {
         long destination = companyFor(founder, "历史新客户", "19900000062", owner);
         long sid = complete(owner, original, "VISIT");
         String path = "/services/" + sid;
+        long originalTask = call(owner, "POST", "/tasks", Map.of(
+            "title", "原客户跟进", "detail", "准备接待", "assigneeId", owner.getId(), "priority", "normal",
+            "startAt", Instant.now().toString(), "dueAt", Instant.now().plusSeconds(86400).toString()), 201).path("id").asLong();
+        crm(owner, "POST", path + "/tasks", Map.of("taskId", originalTask), 200);
         var old = crm(owner, "POST", path + "/notes", Map.of("text", "原客户的跟进内容"), 200);
+        crm(owner, "POST", path + "/corrections", Map.of(
+            "customerId", destination, "actualAt", old.path("service").path("actualAt").asText(),
+            "description", old.path("service").path("description").asText(), "reason", "核对原客户档案"), 409);
         crm(owner, "POST", path + "/corrections", Map.of(
             "customerId", destination, "actualAt", old.path("service").path("actualAt").asText(),
             "description", "新客户的服务说明", "reason", "核对原客户档案"), 200);
@@ -621,10 +631,13 @@ class CrmAcceptanceTests {
         assertThat(result.path("service").path("customerId").asLong()).isEqualTo(destination);
         assertThat(result.path("history").size()).isEqualTo(1);
         assertThat(result.path("history").get(0).path("detail").asText()).isEqualTo("新客户的跟进内容");
+        assertThat(result.path("tasks").isEmpty()).isTrue();
         assertThat(crm(founder, "GET", path, null, 200).path("history").toString())
             .contains("原客户的跟进内容", "确认活动安排", "核对原客户档案");
         allow(founder, original, owner);
-        assertThat(crm(owner, "GET", path, null, 200).path("history").toString())
+        var bothCustomers = crm(owner, "GET", path, null, 200);
+        assertThat(bothCustomers.path("tasks").get(0).path("id").asLong()).isEqualTo(originalTask);
+        assertThat(bothCustomers.path("history").toString())
             .contains("原客户的跟进内容", "确认活动安排", "新客户的跟进内容");
     }
 

@@ -117,6 +117,7 @@ internal fun CrmServiceForm(initial: CrmService?, customer: CrmCustomer?, custom
     CrmDialog(if (initial == null) "登记服务" else "修改服务安排", busy, error, selected != null && description.isNotBlank(), dismiss,
         { selected?.let { submit(CrmServiceInput(it, kind, date, description, people.toSet())) } }) {
         CrmPicker("客户", available.firstOrNull { it.id == selected }?.name ?: "请选择", available.map { it.id to it.name }, !busy) {
+            if (initial != null && it != customerId) description = if (it == initial.customerId) initial.description else ""
             customerId = it
         }
         CrmPicker("业务类型", crmServiceKinds.getValue(kind), crmServiceKinds.entries.map { it.key to it.value }, !busy) { kind = it }
@@ -151,7 +152,10 @@ internal fun CrmCorrectionForm(row: CrmService, customers: List<CrmCustomer>, me
     CrmDialog("更正完成记录", busy, error, desc.isNotBlank() && reason.isNotBlank(), dismiss, { submit(customerId, ownerId, date, desc, reason) }) {
         val businessCustomers = (listOf(row.customerId to row.customerName) + customers.map { it.id to it.name }).distinctBy { it.first }
         val businessMembers = (listOf(row.owner.id to row.owner.name) + members.map { it.id to it.name }).distinctBy { it.first }
-        CrmPicker("客户", businessCustomers.firstOrNull { it.first == customerId }?.second ?: "请选择", businessCustomers, !busy) { customerId = it }
+        CrmPicker("客户", businessCustomers.firstOrNull { it.first == customerId }?.second ?: "请选择", businessCustomers, !busy) {
+            if (it != customerId) desc = if (it == row.customerId) row.description else ""
+            customerId = it
+        }
         CrmPicker("负责人", businessMembers.firstOrNull { it.first == ownerId }?.second ?: "请选择", businessMembers, !busy) { ownerId = it }
         CrmDateTime("实际发生时间", date, !busy) { date = it }
         CrmField(desc, "服务说明", 2000, !busy, long = true) { desc = it }
