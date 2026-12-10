@@ -83,9 +83,12 @@ public class CrmDemoSeed {
             throw new IllegalArgumentException("运营、财务和行政须使用三个不同账号");
         if (db.number("SELECT COUNT(*) FROM crm_audit WHERE event_type='DEMO_DATA' AND detail=?", SOURCE) != 0)
             return "二期演示数据已导入，本次新增 0 条。";
+        var founders = users.findAll().stream().filter(u -> !u.isDisabled() && u.getRole() == Role.FOUNDER).toList();
+        if (founders.size() != 1) throw new IllegalArgumentException("导入演示数据需要一个启用的创始人账号");
+        var founder = founders.get(0);
 
         as(admin, () -> {
-            grant(ops, CrmAccess.IMPORT, CrmAccess.REVIEW, CrmAccess.CARD, CrmAccess.SERVICE);
+            grant(ops, CrmAccess.IMPORT, CrmAccess.CARD, CrmAccess.SERVICE);
             grant(finance, CrmAccess.FINANCE);
             grant(hr, CrmAccess.CONTRACTS);
             return null;
@@ -100,6 +103,7 @@ public class CrmDemoSeed {
             var actor = staff.get(i % staff.size());
             String member = "member-" + (i + 1);
             long customer = db.number("SELECT customer_id FROM crm_shop_members WHERE source_code=? AND member_number=?", SOURCE, member);
+            grantViewers(founder, customer, actor, staff.get((i + 1) % 3), staff.get((i + 2) % 3));
             var showDay = day.minusDays(3 + i);
             long show = service(actor, staff.get((i + 1) % 3), customer, SCENARIOS.get(3), showDay, "COMPLETED");
             if (i < 6) {
@@ -116,8 +120,9 @@ public class CrmDemoSeed {
             String name = PREFIX + COMPANIES.get(i);
             String contact = PEOPLE.get(i);
             String phone = phone(PEOPLE.size() + i);
-            long customer = as(actor, () -> work.saveCustomer(null,
+            long customer = as(founder, () -> work.saveCustomer(null,
                 new CrmWorkspace.CustomerInput("COMPANY", name, contact, phone)).id());
+            grantViewers(founder, customer, actor, partner, finance);
             var date = day.withDayOfMonth(1).minusMonths(i / 2);
             if (date.equals(day)) date = day.minusDays(1);
             long done = service(actor, partner, customer, SCENARIOS.get(i % SCENARIOS.size()), date, "COMPLETED");
@@ -126,7 +131,6 @@ public class CrmDemoSeed {
                 i == 1 ? day.minusDays(2) : day.plusDays(i + 2), i == 1 ? "CANCELLED" : "PENDING");
             if (i == 0) {
                 as(ops, () -> {
-                    work.assignMatch(customer, partner.getId(), "演示查重：复核组织名称后关联已有企业档案");
                     work.transfer(next, new CrmWorkspace.Transfer(partner.getId(), "演示交接：由下一班接待同事确认活动安排"));
                     db.values(Long.class, """
                         SELECT id FROM dispatch_tasks WHERE deleted_at IS NULL AND approval_status='approved'
@@ -165,6 +169,15 @@ public class CrmDemoSeed {
         var all = new HashSet<>(access.inspect(account.getId()));
         all.addAll(List.of(permissions));
         access.grant(account.getId(), all);
+    }
+
+    private void grantViewers(UserEntity founder, long customer, UserEntity... viewers) {
+        as(founder, () -> {
+            for (var viewer : viewers) {
+                if (viewer.getRole() != Role.FOUNDER) work.setViewer(customer, viewer.getId(), true);
+            }
+            return null;
+        });
     }
 
     private static <T> T as(UserEntity actor, Supplier<T> operation) {

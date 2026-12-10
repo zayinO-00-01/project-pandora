@@ -27,7 +27,8 @@ export function cashSubmission(storage, userId, send) {
   async function submit(draft) {
     try { await send(draft); }
     catch (error) {
-      // A transport error (or failed login on a retry) doesn't tell us whether it was saved.
+      // The server checks for an exact replay before rejecting a revoked customer grant.
+      // A transport error or lost finance role leaves the outcome unconfirmed.
       if ([400, 404, 409].includes(error.status)) storage.removeItem(key);
       throw error;
     }

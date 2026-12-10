@@ -3,12 +3,14 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { api } from './api';
 import { roles } from './admin-state';
 import { cashSubmission } from './cash-submission';
+import MallOrderPreview from './MallOrderPreview.vue';
+import { mallImportRows, mallSheetRows } from './mall-orders';
 
 const props = defineProps({ session: Object, capabilities: Object, users: Array });
 const emit = defineEmits(['expired']);
 const rights = {
   SHOP_IMPORT: '商城订单导入', FINANCE: '收退款与台账', REVENUE_SUMMARY: '经营汇总', CONTRACTS: '员工档案与合同',
-  CUSTOMER_REVIEW: '疑似重复客户复核', CARD_CORRECT: '年卡核销撤销', SERVICE_CORRECT: '服务更正及停用账号交接',
+  CARD_CORRECT: '年卡核销撤销', SERVICE_CORRECT: '服务更正及停用账号交接',
 };
 const kindNames = {
   VISIT: '企业参访', BANQUET: '私宴', SALON: '沙龙', SHOW: '演出观演', OTHER: '其他服务',
@@ -19,7 +21,6 @@ const sections = computed(() => [
   ['imports', '商城导入', permissions('SHOP_IMPORT')],
   ['finance', permissions('FINANCE') ? '财务台账' : '经营汇总', props.capabilities.revenue],
   ['contracts', '员工与合同', permissions('CONTRACTS')],
-  ['review', '客户查重复核', permissions('CUSTOMER_REVIEW')],
   ['grants', '二期授权', props.capabilities.administrator],
 ].filter(([, , allowed]) => allowed));
 const tab = ref(sections.value[0]?.[0]);
@@ -54,14 +55,26 @@ function download(blob, name) {
 const members = ref([]);
 
 const csv = ref(''), importResult = ref(null), importHistory = ref([]), demoOwner = ref(null), matching = ref([]);
+const mallRows = ref([]), mallOwner = ref(null);
 const links = ref({});
-const match = reactive({ kind: 'PERSON', name: '', phone: '' });
-const choice = reactive({ memberKey: '', customerId: null, userId: null, reason: '' });
-async function readCsv(event) {
+const match = reactive({ name: '', phone: '' });
+const choice = reactive({ memberKey: '', customerId: null });
+async function readOrders(event) {
   const file = event.target.files[0];
-  csv.value = ''; importResult.value = null; links.value = {}; choice.memberKey = ''; matching.value = [];
   if (!file) return;
+  csv.value = ''; mallRows.value = []; importResult.value = null; links.value = {}; choice.memberKey = ''; matching.value = [];
+  event.target.value = '';
   await run(async () => {
+    if (/\.xlsx$/i.test(file.name)) {
+      if (file.size > 2_000_000) throw new Error('请选择不超过 2 MB 的 Excel。');
+      const { default: readExcel } = await import('read-excel-file/browser');
+      let sheets;
+      try { sheets = await readExcel(file); }
+      catch { throw new Error('无法读取 Excel，请重新导出 .xlsx 文件。'); }
+      mallRows.value = mallSheetRows(sheets);
+      return;
+    }
+    if (!/\.csv$/i.test(file.name)) throw new Error('请选择商城导出的 .xlsx 文件或项目 CSV。');
     if (file.size > 128000) throw new Error('请选择不超过 128 KB 的 CSV。');
     csv.value = await file.text();
   });
@@ -77,18 +90,33 @@ function demoCsv() {
 }
 function importCsv(apply) {
   run(async () => {
-    const result = await request('/admin/imports', { method: 'POST', body: { csv: csv.value, links: links.value, apply } });
-    importResult.value = result;
-    if (result.committed) {
-      success.value = '已导入。再次导入相同订单会跳过。';
-      importHistory.value = await request('/admin/imports');
+    const rows = mallRows.value;
+    let content = csv.value;
+    if (rows.length) {
+      if (!mallOwner.value) throw new Error('请选择这批订单的负责人。');
+      const draft = mallImportRows(rows, mallOwner.value);
+      if (draft.issues.length) {
+        importResult.value = { ready: false, rows: draft.issues };
+        error.value = '请根据校验结果补齐订单信息，再重新预览。';
+        return;
+      }
+      content = draft.csv;
     }
+    const result = await request('/admin/imports', { method: 'POST', body: { csv: content, links: links.value, apply } });
+    if (rows.length) result.rows = result.rows.map(item => ({ ...item, row: rows[item.row - 2].row }));
+    importResult.value = result;
+    if (result.alreadyImported) {
+      success.value = '此批次已由当前账号提交成功，无需再次导入。';
+    } else if (result.committed) {
+      success.value = '已导入。';
+    }
+    if (result.committed || result.alreadyImported) importHistory.value = await request('/admin/imports');
   });
 }
 function findMatch() {
   run(async () => {
     choice.customerId = null; matching.value = [];
-    matching.value = await request(tab.value === 'imports' ? '/admin/imports/matches' : '/customer-matches', { method: 'POST', body: match });
+    matching.value = await request('/admin/imports/matches', { method: 'POST', body: match });
     if (!matching.value.length) success.value = '没有查到匹配的客户。';
   });
 }
@@ -97,12 +125,6 @@ function bindCustomer() {
   if (!key || !choice.customerId) return;
   links.value = { ...links.value, [key]: choice.customerId };
   importResult.value = null; success.value = '已选中关联档案，请重新预览订单。';
-}
-function reviewCustomer() {
-  run(async () => {
-    await request(`/customer-matches/${choice.customerId}/assign`, { method: 'PUT', body: { userId: choice.userId, reason: choice.reason } });
-    choice.reason = ''; success.value = '已关联。该成员可以从客户档案登记自己的服务。';
-  });
 }
 
 const month = ref(shanghaiToday().slice(0, 7)), revenue = ref(null), receivables = ref([]), cash = ref([]), shopCash = ref([]);
@@ -117,6 +139,7 @@ async function postCash({ serviceId, body }) {
     await request(`/admin/receivables/${serviceId}/cash`, { method: 'POST', body, signal: deadline.signal });
   } catch (reason) {
     if (reason.name === 'AbortError' && !controller.signal.aborted) throw new Error('登记超时。请重试确认这笔流水。');
+    if (reason.status === 404) reason.message = '此登记未入账，当前无法办理此服务的款项。';
     throw reason;
   } finally {
     clearTimeout(timer);
@@ -125,7 +148,6 @@ async function postCash({ serviceId, body }) {
 }
 const submission = cashSubmission(window.sessionStorage, props.session.userId, postCash);
 const pendingCash = ref(submission.pending());
-const retryingCash = computed(() => pendingCash.value?.serviceId === selectedService.value);
 async function getRevenue() {
   const filter = `?month=${encodeURIComponent(month.value)}`;
   [revenue.value, shopCash.value] = await Promise.all([
@@ -134,22 +156,44 @@ async function getRevenue() {
   ]);
 }
 async function getReceivables() {
-  if (permissions('FINANCE')) receivables.value = await request('/admin/receivables');
+  if (!permissions('FINANCE')) return;
+  try {
+    receivables.value = await request('/admin/receivables');
+  } catch (reason) {
+    if (reason.status === 403 || reason.status === 404) {
+      receivables.value = [];
+      shopCash.value = [];
+      clearSelectedService();
+    }
+    throw reason;
+  }
+  if (selectedService.value !== null && !receivables.value.some(row => row.id === selectedService.value)) {
+    clearSelectedService();
+  }
+}
+function clearSelectedService() {
+  selectedService.value = null;
+  cash.value = [];
+  due.value = '';
+  Object.assign(booking, { direction: 'RECEIPT', amount: '', bookedOn: shanghaiToday(), note: '' });
 }
 function chooseService(row) {
   run(async () => {
-    selectedService.value = row.id; cash.value = [];
-    due.value = row.receivableCents == null ? '' : (row.receivableCents / 100).toFixed(2);
-    const draft = retryingCash.value ? pendingCash.value.body : null;
-    Object.assign(booking, draft ? {
-      direction: draft.direction, amount: (draft.amountCents / 100).toFixed(2), bookedOn: draft.bookedOn, note: draft.note,
-    } : { direction: 'RECEIPT', amount: '', bookedOn: shanghaiToday(), note: '' });
-    cash.value = await request(`/admin/receivables/${row.id}/cash`);
+    clearSelectedService();
+    const lines = await request(`/admin/receivables/${row.id}/cash`);
+    selectedService.value = row.id;
+    due.value = (row.receivableCents / 100).toFixed(2);
+    cash.value = lines;
   });
 }
-function openPendingCash() {
-  const id = pendingCash.value?.serviceId;
-  if (id) chooseService(receivables.value.find(row => row.id === id) ?? { id });
+function retryCash() {
+  run(async () => {
+    const draft = pendingCash.value;
+    if (draft) await submitCash(draft);
+  });
+}
+function refreshFinance() {
+  return run(() => Promise.all([getRevenue(), getReceivables()]));
 }
 function saveDue() {
   run(async () => {
@@ -159,16 +203,35 @@ function saveDue() {
 }
 function addCash() {
   run(async () => {
-    const id = selectedService.value;
     const { direction, amount, bookedOn, note } = booking;
-    const draft = retryingCash.value ? pendingCash.value
-      : submission.prepare(id, { direction, amountCents: centsFor(amount), bookedOn, note });
-    pendingCash.value = draft;
-    try { await submission.submit(draft); }
-    finally { pendingCash.value = submission.pending(); }
-    booking.amount = ''; booking.note = ''; success.value = '已登记流水。';
-    await Promise.all([getRevenue(), getReceivables(), request(`/admin/receivables/${id}/cash`).then(lines => { cash.value = lines; })]);
+    await submitCash(submission.prepare(selectedService.value, { direction, amountCents: centsFor(amount), bookedOn, note }));
   });
+}
+async function submitCash(draft) {
+  pendingCash.value = draft;
+  try {
+    await submission.submit(draft);
+  } catch (reason) {
+    if (reason.status === 403 || reason.status === 404) clearSelectedService();
+    throw reason;
+  } finally {
+    pendingCash.value = submission.pending();
+  }
+  if (selectedService.value === draft.serviceId) {
+    booking.amount = ''; booking.note = '';
+  }
+  success.value = '已确认流水入账。';
+  await Promise.all([getRevenue(), getReceivables()]);
+  if (selectedService.value !== draft.serviceId) return;
+  try {
+    cash.value = await request(`/admin/receivables/${draft.serviceId}/cash`);
+  } catch (reason) {
+    if (reason.status === 403 || reason.status === 404) {
+      clearSelectedService();
+      return;
+    }
+    throw reason;
+  }
 }
 
 const staff = ref([]), contracts = ref([]), staffId = ref(null);
@@ -244,7 +307,6 @@ function activate(next) {
   choice.customerId = null; matching.value = [];
   run(async () => {
     if (next === 'imports') [importHistory.value, members.value] = await Promise.all([request('/admin/imports'), request('/members')]);
-    if (next === 'review') members.value = await request('/members');
     if (next === 'finance') await Promise.all([getRevenue(), getReceivables()]);
     if (next === 'contracts') await loadContracts();
   });
@@ -265,17 +327,28 @@ onMounted(() => activate(tab.value));
 
     <template v-if="tab === 'imports'">
       <div class="panel crm-block">
-        <h2>模拟商城订单</h2>
-        <p>上传 UTF-8 CSV，每次最多 200 条。订单对照确认后再导入。</p>
-        <div class="crm-actions">
-          <label>样例负责人<select v-model="demoOwner" :disabled="busy"><option :value="null">请选择</option>
-            <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}（{{ m.id }}）</option></select></label>
-          <button class="button secondary" :disabled="busy || !demoOwner" @click="demoCsv">下载样例 CSV</button>
+        <h2>商城订单导入</h2>
+        <p>上传商城导出的 Excel，每次最多 1000 条。核对订单后再确认导入。</p>
+        <label>商城订单文件 <input type="file" accept=".xlsx,.csv" :disabled="busy" @change="readOrders"></label>
+        <template v-if="mallRows.length">
+          <div class="crm-actions">
+            <label>订单负责人<select v-model="mallOwner" :disabled="busy" @change="importResult = null"><option :value="null">请选择</option>
+              <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}（{{ m.id }}）</option></select></label>
+            <span>共 {{ mallRows.length }} 条订单</span>
+          </div>
+          <MallOrderPreview :rows="mallRows" :busy="busy" @edit="importResult = null" />
+        </template>
+        <div v-else class="crm-actions">
+          <details>
+            <summary>演示 CSV</summary>
+            <label>样例负责人<select v-model="demoOwner" :disabled="busy"><option :value="null">请选择</option>
+              <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}（{{ m.id }}）</option></select></label>
+            <button class="button secondary" :disabled="busy || !demoOwner" @click="demoCsv">下载样例 CSV</button>
+          </details>
         </div>
-        <label>订单 CSV <input type="file" accept=".csv,text/csv" :disabled="busy" @change="readCsv"></label>
         <div class="crm-actions">
-          <button class="button secondary" :disabled="busy || !csv" @click="importCsv(false)">预览订单</button>
-          <button class="button primary" :disabled="busy || !importResult?.ready || importResult.committed" @click="importCsv(true)">确认导入</button>
+          <button class="button secondary" :disabled="busy || (!csv && !(mallRows.length && mallOwner))" @click="importCsv(false)">预览订单</button>
+          <button class="button primary" :disabled="busy || !importResult?.ready || importResult.committed || importResult.alreadyImported" @click="importCsv(true)">确认导入</button>
         </div>
         <div v-if="importResult" class="table-scroll">
           <table><thead><tr><th>行</th><th>会员匹配键</th><th>订单号</th><th>结果</th></tr></thead>
@@ -287,11 +360,10 @@ onMounted(() => activate(tab.value));
       </div>
     </template>
 
-    <section v-if="tab === 'imports' || tab === 'review'" class="panel crm-block">
-      <h2>{{ tab === 'imports' ? '关联已有个人档案' : '疑似重复客户复核' }}</h2>
-      <p>按准确的客户名称或电话核对。请先确认是同一客户，再做关联。</p>
+    <section v-if="tab === 'imports'" class="panel crm-block">
+      <h2>关联已有个人档案</h2>
+      <p>可按准确的客户名称核对。已获完整联系方式权限的档案也可按电话核对。</p>
       <form class="crm-actions" @submit.prevent="findMatch">
-        <label v-if="tab === 'review'">类型<select v-model="match.kind"><option value="PERSON">个人</option><option value="COMPANY">企业</option></select></label>
         <label>客户名称<input v-model="match.name" maxlength="120"></label>
         <label>联系电话<input v-model="match.phone" type="tel" maxlength="30"></label>
         <button class="button secondary" :disabled="busy || (!match.name.trim() && !match.phone.trim())">核对档案</button>
@@ -299,18 +371,12 @@ onMounted(() => activate(tab.value));
       <fieldset v-if="matching.length" :disabled="busy" class="crm-block">
         <label>选择档案<select v-model="choice.customerId"><option :value="null">请选择</option>
           <option v-for="m in matching" :key="m.id" :value="m.id">#{{ m.id }} {{ m.name }} {{ m.contactName }} {{ m.phone }}</option></select></label>
-        <form v-if="tab === 'imports'" class="crm-actions" @submit.prevent="bindCustomer">
-          <label>预览中的会员匹配键<input v-model="choice.memberKey" placeholder="例如 demo:m001" required maxlength="121"></label>
+        <form class="crm-actions" @submit.prevent="bindCustomer">
+          <label>预览中的会员匹配键<input v-model="choice.memberKey" placeholder="复制订单预览中的匹配键" required maxlength="121"></label>
           <button class="button primary" :disabled="!choice.customerId">选为导入关联</button>
         </form>
-        <form v-else class="crm-actions" @submit.prevent="reviewCustomer">
-          <label>申请关联的员工<select v-model="choice.userId" required><option :value="null">请选择</option>
-            <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}</option></select></label>
-          <label>核对原因<input v-model.trim="choice.reason" maxlength="500" required></label>
-          <button class="button primary" :disabled="!choice.customerId || !choice.userId">关联客户</button>
-        </form>
       </fieldset>
-      <ul v-if="tab === 'imports' && Object.keys(links).length">
+      <ul v-if="Object.keys(links).length">
         <li v-for="(customerId, key) in links" :key="key">{{ key }} → 客户 #{{ customerId }}
           <button class="text-button" :disabled="busy" @click="delete links[key]; importResult = null">移除</button>
         </li>
@@ -319,8 +385,8 @@ onMounted(() => activate(tab.value));
 
     <template v-if="tab === 'finance'">
       <section class="panel crm-block">
-        <h2>月度营收</h2>
-        <form class="crm-actions" @submit.prevent="run(getRevenue)"><label>月份<input v-model="month" type="month" min="2000-01" max="2099-12" required></label>
+        <h2>全公司月度营收汇总</h2>
+        <form class="crm-actions" @submit.prevent="refreshFinance"><label>月份<input v-model="month" type="month" min="2000-01" max="2099-12" required></label>
           <button class="button secondary" :disabled="busy">查询</button></form>
         <template v-if="revenue">
           <p><strong>{{ revenue.month }} 净实收 {{ money(revenue.net) }}</strong> · 到账 {{ money(revenue.receipts) }} · 退款 {{ money(revenue.refunds) }}</p>
@@ -328,11 +394,10 @@ onMounted(() => activate(tab.value));
         </template>
       </section>
       <section v-if="permissions('FINANCE')" class="panel crm-block">
-        <h2>线下服务台账</h2>
+        <h2>已授权客户的线下服务台账</h2>
         <p v-if="pendingCash" role="status">
-          有一笔流水待确认（服务 #{{ pendingCash.serviceId }}）。
-          <button v-if="!retryingCash" type="button" class="text-button" :disabled="busy" @click="openPendingCash">打开待确认流水</button>
-          <span v-else>点击「重试确认」可继续登记同一笔流水。</span>
+          有一笔流水待确认。
+          <button type="button" class="text-button" :disabled="busy" @click="retryCash">重试确认</button>
         </p>
         <p v-if="receivables.length === 0">暂无线下服务。</p>
         <div v-else class="table-scroll"><table><thead><tr><th>客户与服务</th><th>应收</th><th>净实收</th><th>操作</th></tr></thead>
@@ -348,13 +413,13 @@ onMounted(() => activate(tab.value));
             <label>金额（元）<input v-model="booking.amount" :disabled="!!pendingCash" inputmode="decimal" required></label>
             <label>实际发生日期<input v-model="booking.bookedOn" :disabled="!!pendingCash" type="date" :max="shanghaiToday()" required></label>
             <label>款项说明<input v-model.trim="booking.note" :disabled="!!pendingCash" maxlength="500" required></label>
-            <button class="button primary" :disabled="!!pendingCash && !retryingCash">{{ retryingCash ? '重试确认' : '登记流水' }}</button>
+            <button class="button primary" :disabled="!!pendingCash">登记流水</button>
           </form>
           <ul><li v-for="entry in cash" :key="entry.id">{{ entry.bookedOn }} {{ entry.direction === 'RECEIPT' ? '收款' : '退款' }} {{ money(entry.amountCents) }} · {{ entry.note }}</li></ul>
         </fieldset>
       </section>
       <section v-if="permissions('FINANCE')" class="panel crm-block">
-        <h2>商城流水</h2>
+        <h2>已授权客户的商城流水</h2>
         <p v-if="!shopCash.length">当前月份暂无商城流水。</p>
         <div v-else class="table-scroll"><table><thead><tr><th>订单</th><th>商品</th><th>实际发生日期</th><th>款项</th></tr></thead>
           <tbody><tr v-for="row in shopCash" :key="row.id"><td>{{ row.source }} · {{ row.orderNumber }}</td>

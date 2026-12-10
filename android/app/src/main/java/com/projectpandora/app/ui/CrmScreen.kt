@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -25,7 +26,7 @@ private val paymentStatuses = mapOf("NOT_APPLICABLE" to "不涉及收款", "UNPA
 private val products = mapOf("MEMBERSHIP" to "商城会员", "ANNUAL_CARD" to "演出年卡", "GENERAL" to "商城订单")
 internal fun crmTime(value: String?) = value?.replace('T', ' ')?.take(16).orEmpty()
 
-private enum class CrmAction { CUSTOMER, SERVICE, COMPLETE, CANCEL, TRANSFER, NOTE, LINK, CORRECT, USE, REVERSE }
+private enum class CrmAction { CUSTOMER, VIEWERS, SERVICE, COMPLETE, CANCEL, TRANSFER, NOTE, LINK, CORRECT, USE, REVERSE }
 
 @Composable
 internal fun CompanyBusinessScreen(
@@ -49,6 +50,11 @@ internal fun CompanyBusinessScreen(
     }
     var search by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("") }
+    var handoverOnly by remember(session) { mutableStateOf(false) }
+    var financeHandoverOnly by remember(session) { mutableStateOf(false) }
+    var financeHandoverCustomers by remember(session) { mutableStateOf<Set<Long>?>(null) }
+    var financeHandoverError by remember(session) { mutableStateOf(false) }
+    val isFounder = session.role == "FOUNDER"
     var employeeId by rememberSaveable { mutableStateOf(initialEmployeeId) }
     val route = routes.last()
     var revision by remember { mutableIntStateOf(0) }
@@ -56,13 +62,13 @@ internal fun CompanyBusinessScreen(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
-    var customers by remember { mutableStateOf<List<CrmCustomer>>(emptyList()) }
-    var services by remember { mutableStateOf<List<CrmService>>(emptyList()) }
-    var members by remember { mutableStateOf<List<CrmMember>>(emptyList()) }
-    var customer by remember(route) { mutableStateOf<CrmCustomerDetail?>(null) }
-    var service by remember(route) { mutableStateOf<CrmServiceDetail?>(null) }
-    var orders by remember(route) { mutableStateOf<List<CrmOrder>>(emptyList()) }
-    var action by remember(route) { mutableStateOf<CrmAction?>(null) }
+    var customers by remember(session) { mutableStateOf<List<CrmCustomer>>(emptyList()) }
+    var services by remember(session) { mutableStateOf<List<CrmService>>(emptyList()) }
+    var members by remember(session) { mutableStateOf<List<CrmMember>>(emptyList()) }
+    var customer by remember(session, route) { mutableStateOf<CrmCustomerDetail?>(null) }
+    var service by remember(session, route) { mutableStateOf<CrmServiceDetail?>(null) }
+    var orders by remember(session, route) { mutableStateOf<List<CrmOrder>>(emptyList()) }
+    var action by remember(session, route) { mutableStateOf<CrmAction?>(null) }
     var orderTarget by remember(route) { mutableStateOf<CrmOrder?>(null) }
     var useTarget by remember(route) { mutableStateOf<CrmCardUse?>(null) }
     val updateRefresh by rememberUpdatedState(onRefreshChanged)
@@ -100,6 +106,21 @@ internal fun CompanyBusinessScreen(
     }
 
     BackHandler(enabled = routes.size > 1 || onExit != null) { back() }
+    LaunchedEffect(session, route, revision) {
+        if (!isFounder || (route != "list" && !route.startsWith("customer/"))) return@LaunchedEffect
+        financeHandoverError = false
+        try {
+            financeHandoverCustomers = withContext(Dispatchers.IO) {
+                api.crmCustomersNeedingFinanceHandler(session).toSet()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            financeHandoverCustomers = null
+            financeHandoverOnly = false
+            financeHandoverError = true
+        }
+    }
     LaunchedEffect(session, route, revision) {
         loading = true
         error = null
@@ -160,8 +181,10 @@ internal fun CompanyBusinessScreen(
         when {
             route == "list" && tab == 0 -> {
                 val term = search.trim()
+                val unassignedFinance = financeHandoverCustomers
                 val visible = customers.filter {
-                    term.isEmpty() || listOf(it.name, it.contactName, it.phone).any { text -> text.contains(term, ignoreCase = true) }
+                    (!financeHandoverOnly || unassignedFinance?.contains(it.id) == true) &&
+                        (term.isEmpty() || listOf(it.name, it.contactName, it.phone).any { text -> text.contains(term, ignoreCase = true) })
                 }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -170,12 +193,22 @@ internal fun CompanyBusinessScreen(
                     }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ControlButton(onClick = { form(CrmAction.CUSTOMER) }, enabled = !loading) { Text("新建客户") }
+                            if (session.role == "FOUNDER") {
+                                ControlButton(onClick = { form(CrmAction.CUSTOMER) }, enabled = !loading) { Text("新建客户") }
+                            }
                             ControlTextButton(onClick = { revision++ }, enabled = !loading) { Text("刷新") }
                         }
+                        if (isFounder && unassignedFinance != null) {
+                            FilterChip(selected = financeHandoverOnly,
+                                onClick = { financeHandoverOnly = !financeHandoverOnly },
+                                label = { Text("待安排财务（${unassignedFinance.size}）") })
+                        }
+                        if (financeHandoverError) Hint("暂时无法查询待安排财务的客户", true, onRetry = { revision++ })
                     }
                     if (visible.isEmpty() && !loading) item {
-                        EmptyCard(if (term.isEmpty()) "暂无客户" else "未找到符合条件的客户", "可新建个人或企业客户。")
+                        if (financeHandoverOnly) EmptyCard("没有符合条件的客户", "应收未结且无人经办的客户会列在这里。")
+                        else EmptyCard(if (term.isEmpty()) "暂无客户" else "未找到符合条件的客户",
+                            if (session.role == "FOUNDER") "可新建个人或企业客户。" else "请联系创始人开通所需客户的可见权限。")
                     }
                     items(visible, key = { it.id }) { row ->
                         CrmListItem(row.name, listOf(customerKind(row.kind), row.contactName, row.phone).filter(String::isNotBlank).joinToString(" · ")) {
@@ -186,8 +219,9 @@ internal fun CompanyBusinessScreen(
             }
             route == "list" -> {
                 val visible = services.filter { row ->
-                    (status.isEmpty() || row.status == status) &&
-                        (employeeId == null || row.owner.id == employeeId || row.participants.any { it.id == employeeId })
+                    if (handoverOnly) row.handoverRequired else
+                        (status.isEmpty() || row.status == status) &&
+                            (employeeId == null || row.owner.id == employeeId || row.participants.any { it.id == employeeId })
                 }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -195,19 +229,25 @@ internal fun CompanyBusinessScreen(
                             ControlButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading && customers.any { it.canRegisterService }) { Text("登记服务") }
                             ControlTextButton(onClick = { revision++ }, enabled = !loading) { Text("刷新") }
                         }
+                        if (session.role == "FOUNDER") {
+                            val handovers = services.count { it.handoverRequired }
+                            FilterChip(selected = handoverOnly, onClick = { handoverOnly = !handoverOnly },
+                                label = { Text("待交接（$handovers）") })
+                        }
                         if (onOpenStandaloneActivities != null) {
                             ControlTextButton(onClick = onOpenStandaloneActivities) { Text("独立活动") }
                         }
                     }
-                    item {
+                    if (!handoverOnly) item {
                         CrmPicker("服务状态", serviceStatuses.getValue(status), serviceStatuses.entries.map { it.key to it.value }) { status = it }
                     }
-                    item {
+                    if (!handoverOnly) item {
                         CrmPicker("涉及成员", members.firstOrNull { it.id == employeeId }?.name ?: "所有成员",
                             listOf(null to "所有成员") + members.map { it.id to it.name }) { employeeId = it }
                     }
                     if (visible.isEmpty() && !loading) item {
-                        EmptyCard("暂无服务记录", if (customers.isEmpty()) "先到「客户」新建客户，再登记服务。" else "可登记参访、私宴、沙龙等服务。")
+                        if (handoverOnly) EmptyCard("暂无待交接服务", "需要重新安排负责人的未完成服务会列在这里。")
+                        else EmptyCard("暂无服务记录", "可为有权查看的客户登记参访、私宴、沙龙等服务。")
                     }
                     items(visible, key = { it.id }) { row -> ServiceListItem(row) { open("service", row.id) } }
                 }
@@ -224,6 +264,12 @@ internal fun CompanyBusinessScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (row.canRegisterService) ControlButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading) { Text("登记服务") }
                             if (row.editable) ControlTextButton(onClick = { form(CrmAction.CUSTOMER) }, enabled = !loading) { Text("编辑档案") }
+                        }
+                        if (session.role == "FOUNDER") {
+                            if (financeHandoverCustomers?.contains(row.id) == true) {
+                                Hint("此客户有未结应收。请在「可见权限」为已具备财务模块权限的员工开通访问。")
+                            }
+                            ControlTextButton(onClick = { form(CrmAction.VIEWERS) }, enabled = !loading) { Text("可见权限") }
                         }
                     }
                     item { CrmHeading("订单与权益") }
@@ -247,6 +293,7 @@ internal fun CompanyBusinessScreen(
                         CrmHeading(crmServiceKinds[row.kind] ?: row.kind, "${serviceStatuses[row.status]} · ${paymentStatuses[row.paymentStatus]}")
                         BackdropTextButton(onClick = { open("customer", row.customerId) }) { Text(row.customerName + " ›") }
                         Text("负责人：${row.owner.name}")
+                        if (row.handoverRequired) Hint("这条服务需要重新安排负责人。")
                         Text("参与人：" + row.participants.joinToString("、") { it.name }.ifEmpty { "无" })
                         Text("计划：${crmTime(row.scheduledAt)}")
                         row.actualAt?.let { Text("实际：${crmTime(it)}") }
@@ -291,6 +338,14 @@ internal fun CompanyBusinessScreen(
         CrmAction.CUSTOMER -> CrmCustomerForm(customer?.customer, busy, actionError, dismiss) { input ->
             save({ api.saveCrmCustomer(session, customer?.customer?.id, input) }) { open("customer", it.id) }
         }
+        CrmAction.VIEWERS -> if (session.role == "FOUNDER") customer?.customer?.let { selected ->
+            key(session, selected.id) {
+                CrmCustomerAccessDialog(api, session, selected, members) {
+                    dismiss()
+                    revision++
+                }
+            }
+        }
         CrmAction.SERVICE -> CrmServiceForm(row, customer?.customer, customers, members, busy, actionError, dismiss) { input ->
             save({ api.saveCrmService(session, row?.id, input) }) { open("service", it.service.id) }
         }
@@ -300,11 +355,17 @@ internal fun CompanyBusinessScreen(
         CrmAction.CANCEL -> if (row != null) CrmConfirm("取消服务", "取消后会保留记录，已收款项由财务另行处理。", busy, actionError, dismiss) {
             save({ api.crmServiceStatus(session, row.id, "CANCELLED", null) })
         }
-        CrmAction.TRANSFER -> if (row != null) CrmChoiceForm("转交负责人", "新负责人", members.filter { it.id != row.owner.id }.map { it.id to it.name },
-            "转交原因", busy, actionError, dismiss) { owner, reason ->
-            save({ api.crmTransfer(session, row.id, owner, reason) }) {
-                if (routes.size > 1) routes = ArrayList(routes.dropLast(1))
-                else onExit?.invoke()
+        CrmAction.TRANSFER -> service?.let { detail ->
+            val candidates = detail.transferCandidates ?: members.filter { it.id != detail.service.owner.id }
+            CrmChoiceForm("转交负责人", "新负责人", candidates.map { it.id to it.name },
+                "转交原因", busy, actionError, dismiss,
+                emptyMessage = "暂无可接手的员工。请先由创始人开通该客户的可见权限。") { owner, reason ->
+                save({ api.crmTransfer(session, detail.service.id, owner, reason) }) {
+                    if (session.role != "FOUNDER") {
+                        if (routes.size > 1) routes = ArrayList(routes.dropLast(1))
+                        else onExit?.invoke()
+                    }
+                }
             }
         }
         CrmAction.NOTE -> if (row != null) CrmTextForm("跟进备注", "内容", 2000, busy, actionError, dismiss) {
@@ -335,6 +396,109 @@ internal fun CompanyBusinessScreen(
     }
 }
 
+@Composable
+private fun CrmCustomerAccessDialog(
+    api: ApiClient, session: Session, customer: CrmCustomer, members: List<CrmMember>, onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var viewers by remember { mutableStateOf<Set<Long>?>(null) }
+    var contactViewers by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    var query by remember { mutableStateOf("") }
+    LaunchedEffect(revision) {
+        loading = true
+        error = null
+        try {
+            val (visible, contacts) = withContext(Dispatchers.IO) {
+                api.crmCustomerViewers(session, customer.id).toSet() to api.crmCustomerContactViewers(session, customer.id).toSet()
+            }
+            viewers = visible
+            contactViewers = contacts
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            viewers = null
+            error = e.message ?: "无法读取可见权限"
+        } finally {
+            loading = false
+        }
+    }
+
+    fun changeAccess(userId: Long, granted: Boolean, contactOnly: Boolean = false) {
+        if (saving || loading) return
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (contactOnly) api.setCrmCustomerContactViewer(session, customer.id, userId, granted)
+                    else api.setCrmCustomerViewer(session, customer.id, userId, granted)
+                }
+                if (contactOnly) contactViewers = if (granted) contactViewers + userId else contactViewers - userId
+                else {
+                    viewers = viewers?.let { if (granted) it + userId else it - userId }
+                    if (!granted) contactViewers = contactViewers - userId
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "无法更新可见权限，请重试"
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("可见权限") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(customer.name)
+                if (loading || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Hint(it, true, onRetry = if (viewers == null) ({ revision++ }) else null) }
+                viewers?.let { granted ->
+                    val employees = members.filter { it.id != session.userId }
+                    val missing = (granted - employees.map { it.id }.toSet()).map { CrmMember(it, "员工 #$it") }
+                    val term = query.trim()
+                    val visible = (employees + missing)
+                        .filter { it.name.contains(term, ignoreCase = true) || it.id.toString().contains(term) }
+                        .sortedWith(compareBy<CrmMember> { it.id !in granted }.thenBy { it.name }.thenBy { it.id })
+                    OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("搜索员工") }, singleLine = true)
+                    if (visible.isEmpty()) Text(if (term.isEmpty()) "暂无可分配权限的员工" else "没有匹配的员工")
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        items(visible, key = { it.id }) { member ->
+                            val hasAccess = member.id in granted
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${member.name}（#${member.id}）", Modifier.weight(1f))
+                                    ControlTextButton(onClick = { changeAccess(member.id, !hasAccess) }, enabled = !saving) {
+                                        Text(if (hasAccess) "收回权限" else "开通权限")
+                                    }
+                                }
+                                if (hasAccess) {
+                                    val hasContact = member.id in contactViewers
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("完整联系方式", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                        Switch(checked = hasContact, enabled = !saving && employees.any { it.id == member.id },
+                                            onCheckedChange = { changeAccess(member.id, it, contactOnly = true) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { ControlTextButton(onClick = onDismiss, enabled = !saving) { Text("完成") } },
+    )
+}
+
 private fun customerKind(kind: String) = if (kind == "COMPANY") "企业客户" else "个人客户"
 
 @Composable
@@ -355,8 +519,9 @@ private fun CrmListItem(title: String, detail: String, onClick: () -> Unit) {
 
 @Composable
 private fun ServiceListItem(service: CrmService, open: () -> Unit) {
+    val status = if (service.handoverRequired) "待交接" else serviceStatuses[service.status]
     CrmListItem("${crmServiceKinds[service.kind]} · ${service.customerName}",
-        "${serviceStatuses[service.status]} · ${crmTime(service.actualAt ?: service.scheduledAt)} · ${service.owner.name}", open)
+        "$status · ${crmTime(service.actualAt ?: service.scheduledAt)} · ${service.owner.name}", open)
 }
 
 @Composable

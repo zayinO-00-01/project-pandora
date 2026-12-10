@@ -60,10 +60,20 @@ class ApiClient(address: String) {
         request("/crm$path", "GET", null, session, object : TypeToken<List<T>>() {}.type)
     internal fun crmMembers(session: Session): List<CrmMember> = crmList(session, "/members")
     internal fun crmCustomers(session: Session): List<CrmCustomer> = crmList(session, "/customers")
+    internal fun crmCustomersNeedingFinanceHandler(session: Session): List<Long> =
+        crmList(session, "/customers/needing-finance-handler")
     internal fun crmServices(session: Session): List<CrmService> = crmList(session, "/services")
     internal fun crmOrders(session: Session, id: Long): List<CrmOrder> = crmList(session, "/customers/$id/orders")
     internal fun crmCustomer(session: Session, id: Long): CrmCustomerDetail =
         request("/crm/customers/$id", "GET", null, session, CrmCustomerDetail::class.java)
+    internal fun crmCustomerViewers(session: Session, id: Long): List<Long> =
+        crmList(session, "/customers/$id/viewers")
+    internal fun setCrmCustomerViewer(session: Session, id: Long, userId: Long, granted: Boolean) =
+        requestVoid("/crm/customers/$id/viewers/$userId", if (granted) "PUT" else "DELETE", session)
+    internal fun crmCustomerContactViewers(session: Session, id: Long): List<Long> =
+        crmList(session, "/customers/$id/contact-viewers")
+    internal fun setCrmCustomerContactViewer(session: Session, id: Long, userId: Long, granted: Boolean) =
+        requestVoid("/crm/customers/$id/contact-viewers/$userId", if (granted) "PUT" else "DELETE", session)
     internal fun crmService(session: Session, id: Long): CrmServiceDetail =
         request("/crm/services/$id", "GET", null, session, CrmServiceDetail::class.java)
     internal fun saveCrmCustomer(session: Session, id: Long?, input: CrmCustomerInput): CrmCustomer =

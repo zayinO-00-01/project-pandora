@@ -166,13 +166,14 @@ class IntegratedPolicyTests {
         mvc.perform(get("/api/v1/logs").param("userId",""+manager).header("Authorization",staff)).andExpect(status().isForbidden());
         request(staff,manager);
     }
-    @Test void disableAndReenableInvalidatesGrantAndOldTokenCannotRunWhileDisabled() throws Exception {
+    @Test void disableAndReenableInvalidatesGrantAndOldToken() throws Exception {
         String admin=token("admin"),staff=token("staff"),lead=token("team_lead");long manager=user("team_lead").getId();
         var r=request(staff,manager);decision(lead,r.get("id").asLong(),"approved",200);
         patchUser(admin,user("staff").getId(),Map.of("disabled",true),200);
         mvc.perform(get("/api/v1/logs").header("Authorization",staff)).andExpect(status().isUnauthorized());
         patchUser(admin,user("staff").getId(),Map.of("disabled",false),200);
-        mvc.perform(get("/api/v1/logs").param("userId",""+manager).header("Authorization",staff)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/logs").header("Authorization",staff)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/logs").param("userId",""+manager).header("Authorization",token("staff"))).andExpect(status().isForbidden());
     }
     @Test void roleChangeInvalidatesPendingRequestEvenWhenDirectManagerRemains() throws Exception {
         String admin=token("admin");patchUser(admin,user("staff").getId(),Map.of("managerId",user("leader").getId()),200);

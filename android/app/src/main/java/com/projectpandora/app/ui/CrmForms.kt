@@ -117,6 +117,7 @@ internal fun CrmServiceForm(initial: CrmService?, customer: CrmCustomer?, custom
     CrmDialog(if (initial == null) "登记服务" else "修改服务安排", busy, error, selected != null && description.isNotBlank(), dismiss,
         { selected?.let { submit(CrmServiceInput(it, kind, date, description, people.toSet())) } }) {
         CrmPicker("客户", available.firstOrNull { it.id == selected }?.name ?: "请选择", available.map { it.id to it.name }, !busy) {
+            if (initial != null && it != customerId) description = if (it == initial.customerId) initial.description else ""
             customerId = it
         }
         CrmPicker("业务类型", crmServiceKinds.getValue(kind), crmServiceKinds.entries.map { it.key to it.value }, !busy) { kind = it }
@@ -151,7 +152,10 @@ internal fun CrmCorrectionForm(row: CrmService, customers: List<CrmCustomer>, me
     CrmDialog("更正完成记录", busy, error, desc.isNotBlank() && reason.isNotBlank(), dismiss, { submit(customerId, ownerId, date, desc, reason) }) {
         val businessCustomers = (listOf(row.customerId to row.customerName) + customers.map { it.id to it.name }).distinctBy { it.first }
         val businessMembers = (listOf(row.owner.id to row.owner.name) + members.map { it.id to it.name }).distinctBy { it.first }
-        CrmPicker("客户", businessCustomers.firstOrNull { it.first == customerId }?.second ?: "请选择", businessCustomers, !busy) { customerId = it }
+        CrmPicker("客户", businessCustomers.firstOrNull { it.first == customerId }?.second ?: "请选择", businessCustomers, !busy) {
+            if (it != customerId) desc = if (it == row.customerId) row.description else ""
+            customerId = it
+        }
         CrmPicker("负责人", businessMembers.firstOrNull { it.first == ownerId }?.second ?: "请选择", businessMembers, !busy) { ownerId = it }
         CrmDateTime("实际发生时间", date, !busy) { date = it }
         CrmField(desc, "服务说明", 2000, !busy, long = true) { desc = it }
@@ -162,7 +166,8 @@ internal fun CrmCorrectionForm(row: CrmService, customers: List<CrmCustomer>, me
 
 @Composable
 internal fun CrmChoiceForm(title: String, label: String, options: List<Pair<Long, String>>, reasonLabel: String?,
-                           busy: Boolean, error: String?, dismiss: () -> Unit, submit: (Long, String) -> Unit) {
+                           busy: Boolean, error: String?, dismiss: () -> Unit, emptyMessage: String? = null,
+                           submit: (Long, String) -> Unit) {
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
     var reason by rememberSaveable { mutableStateOf("") }
     val id = selected
@@ -170,6 +175,7 @@ internal fun CrmChoiceForm(title: String, label: String, options: List<Pair<Long
     CrmDialog(title, busy, error, display != null && (reasonLabel == null || reason.isNotBlank()), dismiss,
         { id?.let { submit(it, reason) } }) {
         CrmPicker(label, display ?: (if (options.isEmpty()) "暂无可选记录" else "请选择"), options, !busy) { selected = it }
+        if (options.isEmpty() && emptyMessage != null) Text(emptyMessage)
         if (reasonLabel != null) CrmField(reason, reasonLabel, 500, !busy) { reason = it }
     }
 }
