@@ -53,7 +53,8 @@ object TaskValidation {
 class ApiClient(address: String) {
     val server=ServerAddress.normalize(address)
     private val json=GsonBuilder().serializeNulls().create()
-    fun businessRecords(session: Session): List<BusinessRecord> = request("/business","GET",null,session,object:TypeToken<List<BusinessRecord>>(){}.type)
+    fun businessRecords(session: Session,mine: Boolean=false): List<BusinessRecord> =
+        request(if(mine)"/business?mine=true" else "/business","GET",null,session,object:TypeToken<List<BusinessRecord>>(){}.type)
     fun createBusinessRecord(session: Session,input: BusinessRecordInput): BusinessRecord = request("/business","POST",input,session,BusinessRecord::class.java)
     fun confirmBusinessRecord(session: Session,record: BusinessRecord): BusinessRecord = request("/business/${record.id}/confirm","POST",mapOf("baseRevision" to record.revision),session,BusinessRecord::class.java)
     private inline fun <reified T> crmList(session: Session, path: String): List<T> =

@@ -3,6 +3,7 @@ package com.projectpandora.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -32,6 +33,14 @@ internal fun CompanyScreen(
     val sections = rememberSaveableStateHolder()
     var personalWork by rememberSaveable { mutableStateOf(false) }
     var standaloneActivities by rememberSaveable { mutableStateOf(false) }
+    fun exitBusinessRecords() {
+        if (personalWork) {
+            personalWork = false
+            onTabChange(COMPANY_HR)
+        }
+        standaloneActivities = false
+    }
+    BackHandler(enabled = section == COMPANY_CRM && (personalWork || standaloneActivities)) { exitBusinessRecords() }
     Column(Modifier.fillMaxSize()) {
         BusinessNavigation(section) { next ->
             if (next != section) {
@@ -43,16 +52,32 @@ internal fun CompanyScreen(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (section) {
-                COMPANY_CRM -> sections.SaveableStateProvider(
-                    if (standaloneActivities) "standalone-activities" else if (personalWork) "my-work" else "business"
-                ) {
-                    if (standaloneActivities) {
-                        BackHandler { standaloneActivities = false }
-                        StandaloneBusinessScreen(state, onRefreshChanged, onExit = { standaloneActivities = false })
-                    } else {
-                        CompanyBusinessScreen(state, model, initialEmployeeId = session.userId.takeIf { personalWork },
-                            onRefreshChanged = onRefreshChanged,
-                            onOpenStandaloneActivities = if (personalWork) null else ({ standaloneActivities = true }))
+                COMPANY_CRM -> Column(Modifier.fillMaxSize()) {
+                    if (personalWork) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                            Text("我的业务记录", style = MaterialTheme.typography.titleMedium, modifier = Modifier.inkReadingSurface())
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = !standaloneActivities, onClick = { standaloneActivities = false }, label = { Text("服务记录") })
+                                FilterChip(selected = standaloneActivities, onClick = { standaloneActivities = true }, label = { Text("独立活动") })
+                            }
+                        }
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        val key = when {
+                            personalWork && standaloneActivities -> "my-activities"
+                            personalWork -> "my-work"
+                            standaloneActivities -> "standalone-activities"
+                            else -> "business"
+                        }
+                        sections.SaveableStateProvider(key) {
+                            if (standaloneActivities) {
+                                StandaloneBusinessScreen(state, onRefreshChanged, onExit = ::exitBusinessRecords, personalOnly = personalWork)
+                            } else {
+                                CompanyBusinessScreen(state, model, initialEmployeeId = session.userId.takeIf { personalWork },
+                                    onRefreshChanged = onRefreshChanged,
+                                    onOpenStandaloneActivities = if (personalWork) null else ({ standaloneActivities = true }))
+                            }
+                        }
                     }
                 }
                 COMPANY_HR -> sections.SaveableStateProvider("employees") {
@@ -81,6 +106,7 @@ internal fun CompanyScreen(
                             Text("我的工作", style = MaterialTheme.typography.titleMedium, modifier = Modifier.inkReadingSurface())
                             PersonnelTile("我的业务记录", "负责或参与的服务与活动", R.drawable.console_duties, Modifier.fillMaxWidth()) {
                                 sections.removeState("my-work")
+                                sections.removeState("my-activities")
                                 personalWork = true
                                 standaloneActivities = false
                                 onTabChange(COMPANY_CRM)
