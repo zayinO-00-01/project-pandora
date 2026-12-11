@@ -48,64 +48,66 @@ private fun CrmDialog(title: String, busy: Boolean, error: String?, valid: Boole
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text(title) },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp,
+        text = { Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             fields()
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } },
         confirmButton = { ControlTextButton(onClick = submit, enabled = !busy && valid) { Text(if (busy) "正在保存…" else "确认") } },
-        dismissButton = { ControlTextButton(onClick = dismiss, enabled = !busy) { Text("返回") } },
+        dismissButton = { IconButton(onClick = dismiss, enabled = !busy) { Text("←") } },
     )
 }
 
 @Composable
 private fun CrmField(value: String, label: String, max: Int, enabled: Boolean, long: Boolean = false, change: (String) -> Unit) {
     OutlinedTextField(value, { change(it.take(max)) }, label = { Text(label) }, enabled = enabled,
-        modifier = Modifier.fillMaxWidth(), singleLine = !long, minLines = if (long) 3 else 1)
+        colors=OutlinedTextFieldDefaults.colors(focusedContainerColor=androidx.compose.ui.graphics.Color.Transparent,unfocusedContainerColor=androidx.compose.ui.graphics.Color.Transparent,disabledContainerColor=androidx.compose.ui.graphics.Color.Transparent),modifier = Modifier.fillMaxWidth(), singleLine = !long, minLines = if (long) 3 else 1)
 }
 
 @Composable
 private fun CrmDateTime(label: String, value: String, enabled: Boolean, change: (String) -> Unit) {
-    val context = LocalContext.current
-    val dark = LocalAppearance.current.mode == Appearance.DARK
-    val date = LocalDateTime.parse(value)
-    val theme = ContextThemeWrapper(context, if (dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
-    Text("$label（北京时间）", style = MaterialTheme.typography.labelMedium)
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        ControlTextButton(enabled = enabled, onClick = {
-            DatePickerDialog(theme, { _, y, m, d ->
-                change(LocalDate.of(y, m + 1, d).atTime(date.toLocalTime()).toString())
-            }, date.year, date.monthValue - 1, date.dayOfMonth).show()
-        }) { Text(date.toLocalDate().toString() + " ▾") }
-        ControlTextButton(enabled = enabled, onClick = {
-            TimePickerDialog(theme, { _, h, m ->
-                change(date.toLocalDate().atTime(LocalTime.of(h, m)).toString())
-            }, date.hour, date.minute, true).show()
-        }) { Text(date.format(clockFormat) + " ▾") }
+    var selected by remember(value) { mutableStateOf(LocalDateTime.parse(value).toLocalDate()) }
+    var pending by remember {mutableStateOf(false)}
+    Text(label,style=MaterialTheme.typography.titleSmall)
+    val weeks=(selected.withDayOfMonth(1).dayOfWeek.value%7+selected.lengthOfMonth()+6)/7
+    WorkspaceCalendar(selected,{selected=it;pending=true},compact=true,gridHeight=(weeks*64*androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)).dp) {day->
+        if(day==LocalDateTime.parse(value).toLocalDate())Text(LocalDateTime.parse(value).format(clockFormat),style=MaterialTheme.typography.labelSmall)
+    }
+    if(pending) {
+        var hour by remember {mutableIntStateOf(LocalDateTime.parse(value).hour)}
+        var minute by remember {mutableIntStateOf(LocalDateTime.parse(value).minute)}
+        AlertDialog(onDismissRequest={pending=false},title={Text("选择时刻")},text={Row {
+            TimeWheel(hour,23,"小时",Modifier.weight(1f)){hour=it};Text(":");TimeWheel(minute,59,"分钟",Modifier.weight(1f)){minute=it}
+        }},confirmButton={TextButton(onClick={change(selected.atTime(hour,minute).toString());pending=false},enabled=enabled){Text("确定")}},dismissButton={TextButton(onClick={pending=false}){Text("取消")}})
     }
 }
 
 @Composable
 internal fun CrmCustomerForm(initial: CrmCustomer?, busy: Boolean, error: String?, dismiss: () -> Unit,
                              submit: (CrmCustomerInput) -> Unit) {
-    var kind by rememberSaveable(initial?.id) { mutableStateOf(initial?.kind ?: "PERSON") }
-    var name by rememberSaveable(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
-    var contact by rememberSaveable(initial?.id) { mutableStateOf(initial?.contactName.orEmpty()) }
-    var phone by rememberSaveable(initial?.id) { mutableStateOf(initial?.phone.orEmpty()) }
-    val company = kind == "COMPANY"
-    CrmDialog(if (initial == null) "新建客户" else "编辑客户档案", busy, error, name.isNotBlank() && (!company || contact.isNotBlank()),
-        dismiss, { submit(CrmCustomerInput(kind, name, if (company) contact else "", phone)) }) {
-        CrmPicker("客户类型", if (company) "企业客户" else "个人客户", listOf("PERSON" to "个人客户", "COMPANY" to "企业客户"),
-            enabled = !busy) { kind = it }
-        CrmField(name, if (company) "企业名称" else "客户姓名", 120, !busy) { name = it }
-        if (company) CrmField(contact, "企业对接人", 120, !busy) { contact = it }
-        CrmField(phone, "联系电话（选填）", 30, !busy) { phone = it }
+    var name by rememberSaveable {mutableStateOf(initial?.name.orEmpty())}
+    var company by rememberSaveable {mutableStateOf(initial?.companyName.orEmpty())}
+    var phone by rememberSaveable {mutableStateOf(initial?.phone.orEmpty())}
+    var gender by rememberSaveable {mutableStateOf(initial?.gender ?: "未填写")}
+    var identity by rememberSaveable {mutableStateOf(initial?.idNumber.orEmpty())}
+    var email by rememberSaveable {mutableStateOf(initial?.email.orEmpty())}
+    var job by rememberSaveable {mutableStateOf(initial?.jobTitle.orEmpty())}
+    var cooperation by rememberSaveable {mutableStateOf(initial?.cooperation ?: "POTENTIAL")}
+    CrmDialog("客户资料",busy,error,name.isNotBlank()&&company.isNotBlank(),dismiss,
+        {submit(CrmCustomerInput("PERSON",name,"",phone,company,cooperation,gender,identity,email,job))}) {
+        CrmField(name,"姓名",120,!busy){name=it}
+        CrmField(company,"所属公司",120,!busy){company=it}
+        CrmPicker("合作状态",if(cooperation=="PARTNER")"已合作" else "潜在合作",listOf("POTENTIAL" to "潜在合作","PARTNER" to "已合作"),!busy){cooperation=it}
+        CrmPicker("性别",gender,listOf("男" to "男","女" to "女","未填写" to "未填写"),!busy){gender=it}
+        CrmField(job,"职务",80,!busy){job=it};CrmField(phone,"电话",30,!busy){phone=it}
+        CrmField(identity,"身份证号",18,!busy){identity=it};CrmField(email,"电子邮箱",160,!busy){email=it}
     }
 }
 
 @Composable
 internal fun CrmServiceForm(initial: CrmService?, customer: CrmCustomer?, customers: List<CrmCustomer>,
                             members: List<CrmMember>, busy: Boolean, error: String?, dismiss: () -> Unit,
-                            submit: (CrmServiceInput) -> Unit) {
+                            state: com.projectpandora.app.AppState, model: com.projectpandora.app.PandoraViewModel, submit: (CrmServiceInput) -> Unit) {
     val available = (listOfNotNull(customer) + customers).distinctBy { it.id }
         .filter { it.canRegisterService || it.id == initial?.customerId }
     var customerId by rememberSaveable { mutableStateOf(initial?.customerId ?: customer?.id) }
@@ -113,6 +115,8 @@ internal fun CrmServiceForm(initial: CrmService?, customer: CrmCustomer?, custom
     var date by rememberSaveable { mutableStateOf(initial?.scheduledAt ?: currentTime().toString()) }
     var description by rememberSaveable { mutableStateOf(initial?.description.orEmpty()) }
     var people by rememberSaveable { mutableStateOf(ArrayList(initial?.participants.orEmpty().map { it.id })) }
+    var selectingPeople by remember {mutableStateOf(false)}
+    if(selectingPeople)AssigneeDirectoryDialog(state,people,{id->people=ArrayList(if(id in people)people-id else people+id)},model::loadDispatchMembers,title="选择参与人员",candidates=state.dispatchMembers.filter{person->members.any{it.id==person.id}},limit=30){selectingPeople=false}
     val selected = customerId
     CrmDialog(if (initial == null) "登记服务" else "修改服务安排", busy, error, selected != null && description.isNotBlank(), dismiss,
         { selected?.let { submit(CrmServiceInput(it, kind, date, description, people.toSet())) } }) {
@@ -122,11 +126,12 @@ internal fun CrmServiceForm(initial: CrmService?, customer: CrmCustomer?, custom
         CrmPicker("业务类型", crmServiceKinds.getValue(kind), crmServiceKinds.entries.map { it.key to it.value }, !busy) { kind = it }
         CrmDateTime("计划时间", date, !busy) { date = it }
         CrmField(description, "服务说明", 2000, !busy, long = true) { description = it }
-        CrmPicker("参与人员（选填）", "添加参与人", members.filter { it.id !in people }.map { it.id to it.name },
-            !busy && people.size < 30) { people = ArrayList(people + it) }
-        people.forEach { id ->
-            val name = members.firstOrNull { it.id == id }?.name ?: initial?.participants?.firstOrNull { it.id == id }?.name ?: "原成员"
-            ControlTextButton(onClick = { people = ArrayList(people - id) }, enabled = !busy) { Text("移除 $name") }
+        Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            Text("参与人员",Modifier.weight(1f));IconButton(onClick={selectingPeople=true;model.loadDispatchMembers()},enabled=!busy){Text("+")}
+        }
+        people.forEach {id->
+            val person=state.dispatchMembers.firstOrNull{it.id==id} ?: UserSummary(id,"",members.firstOrNull{it.id==id}?.name ?: "原成员","STAFF")
+            InputChip(selected=true,onClick={people=ArrayList(people-id)},label={Text(person.displayName ?: person.username)},leadingIcon={AssigneeAvatar(person,state,28)},trailingIcon={Text("×")})
         }
     }
 }
@@ -185,4 +190,21 @@ internal fun CrmTextForm(title: String, label: String, max: Int, busy: Boolean, 
 @Composable
 internal fun CrmConfirm(title: String, message: String, busy: Boolean, error: String?, dismiss: () -> Unit, submit: () -> Unit) {
     CrmDialog(title, busy, error, true, dismiss, submit) { Text(message) }
+}
+
+@Composable internal fun CrmGrantForm(members: List<CrmMember>,busy: Boolean,error: String?,dismiss: ()->Unit,submit:(Long,Set<String>,String,String)->Unit) {
+    var person by remember {mutableStateOf<Long?>(null)}
+    var fields by remember {mutableStateOf(setOf<String>())}
+    var start by remember {mutableStateOf("")};var end by remember {mutableStateOf("")}
+    CrmDialog("分配查看权限",busy,error,person!=null&&start.isNotBlank()&&end.isNotBlank(),dismiss,{
+        submit(person!!,fields,start.replace(' ','T'),end.replace(' ','T'))
+    }) {
+        CrmPicker("授权员工",members.firstOrNull{it.id==person}?.name ?: "请选择",members.map{it.id to it.name},!busy){person=it}
+        Text("性别始终可见",style=MaterialTheme.typography.labelMedium)
+        listOf("name" to "姓名","companyName" to "公司","phone" to "电话","idNumber" to "身份证号","email" to "电子邮箱","jobTitle" to "职务").chunked(2).forEach {row->
+            Row(Modifier.fillMaxWidth()){row.forEach {(key,label)->Row(Modifier.weight(1f),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(key in fields,{checked->fields=if(checked)fields+key else fields-key},enabled=!busy);Text(label)}}}
+        }
+        TaskTimeCalendar(start,end,!busy){a,b->start=a;end=b}
+        Text("取消所有字段并保存，可撤销该员工的授权。",style=MaterialTheme.typography.labelSmall)
+    }
 }

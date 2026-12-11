@@ -113,7 +113,7 @@ private data class CalendarScheduleRequest(val task: CalendarTaskPreview,val tar
     val agendaTotal=if(state.developmentPreview)demoAgenda.size.toLong() else agenda?.total
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density=LocalDensity.current.density
-        val weekHeight=84f*LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val weekHeight=64f*LocalDensity.current.fontScale.coerceAtLeast(1f)
         val weekCount=(selected.withDayOfMonth(1).dayOfWeek.value%7+selected.lengthOfMonth()+6)/7
         val availableGrid=(maxHeight.value-240f).coerceAtLeast(48f*weekCount)
         val monthHeight=minOf(weekHeight*weekCount,availableGrid)
@@ -202,7 +202,7 @@ private data class CalendarScheduleRequest(val task: CalendarTaskPreview,val tar
         summaryError?.let {item {Hint("日历摘要：$it",true,onRetry=model::refreshCalendar)}}
         item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             ControlButton(onClick=model::openDispatch,enabled=!state.saving,modifier=Modifier.weight(1f)) {Text("创建任务")}
-            if(!state.developmentPreview)ControlTextButton(onClick=model::refreshCalendar,enabled=!state.saving) {Text("刷新日历")}
+            if(!state.developmentPreview)IconButton(onClick=model::refreshCalendar,enabled=!state.saving) {Icon(androidx.compose.ui.res.painterResource(com.projectpandora.app.R.drawable.console_sync),"刷新日历")}
         }}
         item {HorizontalDivider(Modifier.padding(top=12.dp),color=MaterialTheme.colorScheme.outlineVariant)}
         val agendaDate=selected
@@ -233,7 +233,6 @@ private data class CalendarScheduleRequest(val task: CalendarTaskPreview,val tar
         item(key="calendar-agenda-status") {
             CalendarPageStatus(agendaLoading,agendaError,agenda?.nextPage!=null,::retryAgenda,::nextPage)
         }
-        item { CompanyWorkLinks(state,model) }
     }
     }
     }

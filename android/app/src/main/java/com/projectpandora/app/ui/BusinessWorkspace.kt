@@ -122,7 +122,7 @@ private val businessExamples=listOf(
     val selected=examples.firstOrNull {it.id==selectedId}
     BackHandler(enabled=category.isNotEmpty()) {category="";query=""}
     Column(Modifier.fillMaxSize()) {
-        BackdropTextButton(onClick=onExit,modifier=Modifier.padding(horizontal=16.dp)) {Text("‹ 返回客户与活动")}
+        SmallBackButton(onClick=onExit,modifier=Modifier.padding(horizontal=16.dp))
         LazyColumn(Modifier.weight(1f).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=6.dp,bottom=24.dp)) {
                 val dashboard=category.isEmpty() && query.isBlank()
                 if(category.isNotEmpty())item {Text(category,style=MaterialTheme.typography.titleMedium,modifier=Modifier.inkReadingSurface())}

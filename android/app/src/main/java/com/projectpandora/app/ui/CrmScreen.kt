@@ -1,6 +1,13 @@
 package com.projectpandora.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.ui.Alignment
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,12 +32,12 @@ private val paymentStatuses = mapOf("NOT_APPLICABLE" to "不涉及收款", "UNPA
 private val products = mapOf("MEMBERSHIP" to "商城会员", "ANNUAL_CARD" to "演出年卡", "GENERAL" to "商城订单")
 internal fun crmTime(value: String?) = value?.replace('T', ' ')?.take(16).orEmpty()
 
-private enum class CrmAction { CUSTOMER, SERVICE, COMPLETE, CANCEL, TRANSFER, NOTE, LINK, CORRECT, USE, REVERSE }
+private enum class CrmAction { GRANT, CUSTOMER, SERVICE, COMPLETE, CANCEL, TRANSFER, NOTE, LINK, CORRECT, USE, REVERSE }
 
 @Composable
 internal fun CompanyBusinessScreen(
     state: AppState, model: PandoraViewModel,
-    initialServiceId: Long? = null, onExit: (() -> Unit)? = null,
+    initialServiceId: Long? = null, onExit: (() -> Unit)? = null, initialTab: Int=0,
     initialEmployeeId: Long? = null, onRefreshChanged: ((() -> Unit)?) -> Unit = {},
     onOpenStandaloneActivities: (() -> Unit)? = null,
 ) {
@@ -43,7 +50,7 @@ internal fun CompanyBusinessScreen(
     }
     val api = remember(session.server) { ApiClient(session.server) }
     val scope = rememberCoroutineScope()
-    var tab by rememberSaveable { mutableIntStateOf(if (initialEmployeeId == null) 0 else 1) }
+    var tab by rememberSaveable { mutableIntStateOf(if (initialEmployeeId == null) initialTab else 1) }
     var routes by rememberSaveable(initialServiceId) {
         mutableStateOf(arrayListOf(initialServiceId?.let { "service/$it" } ?: "list"))
     }
@@ -99,6 +106,14 @@ internal fun CompanyBusinessScreen(
         }
     }
 
+    LaunchedEffect(customer?.customer?.grantEndsAt,customers) {
+        val end=(customers.mapNotNull {it.grantEndsAt}+listOfNotNull(customer?.customer?.grantEndsAt)).minOrNull()
+        if(end!=null) {
+            val millis=(customers+listOfNotNull(customer?.customer)).filter{it.grantEndsAt==end}.mapNotNull{it.grantRemainingMillis}.minOrNull()
+                ?: java.time.Duration.between(java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")),java.time.LocalDateTime.parse(end)).toMillis()
+            delay(millis.coerceAtLeast(0));customer=null;customers=emptyList();revision++
+        }
+    }
     BackHandler(enabled = routes.size > 1 || onExit != null) { back() }
     LaunchedEffect(session, route, revision) {
         loading = true
@@ -147,12 +162,8 @@ internal fun CompanyBusinessScreen(
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         if (route == "list") {
-            TabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
-                listOf("客户", "业务记录").forEachIndexed { index, label ->
-                    Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
-                }
-            }
-        } else BackdropTextButton(onClick = ::back, enabled = !busy) { Text("‹ 返回") }
+            BusinessSubTabs(if(tab==0)0 else 2) {index->if(index==1)onOpenStandaloneActivities?.invoke() else tab=if(index==0)0 else 1}
+        } else IconButton(onClick=::back,enabled=!busy){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Hint(it, true, onRetry = { revision++ }) }
         if (error != null && customer == null && service == null) return@Column
@@ -161,7 +172,7 @@ internal fun CompanyBusinessScreen(
             route == "list" && tab == 0 -> {
                 val term = search.trim()
                 val visible = customers.filter {
-                    term.isEmpty() || listOf(it.name, it.contactName, it.phone).any { text -> text.contains(term, ignoreCase = true) }
+                    term.isEmpty() || listOf(it.name, it.companyName, it.phone).any { text -> text.contains(term, ignoreCase = true) }
                 }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -169,17 +180,20 @@ internal fun CompanyBusinessScreen(
                             placeholder = { Text("名称、联系人或可见电话") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ControlButton(onClick = { form(CrmAction.CUSTOMER) }, enabled = !loading) { Text("新建客户") }
-                            ControlTextButton(onClick = { revision++ }, enabled = !loading) { Text("刷新") }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End) {
+                            if(session.role=="FOUNDER")IconButton(onClick = { form(CrmAction.CUSTOMER) }, enabled = !loading) { Icon(Icons.Outlined.Add,"新建客户") }
+
                         }
                     }
                     if (visible.isEmpty() && !loading) item {
                         EmptyCard(if (term.isEmpty()) "暂无客户" else "未找到符合条件的客户", "可新建个人或企业客户。")
                     }
-                    items(visible, key = { it.id }) { row ->
-                        CrmListItem(row.name, listOf(customerKind(row.kind), row.contactName, row.phone).filter(String::isNotBlank).joinToString(" · ")) {
-                            open("customer", row.id)
+                    visible.groupBy {it.companyName.ifBlank {"待补全公司"}}.forEach {(company,people)->
+                        item(key="company/$company") {
+                            Text(company,style=MaterialTheme.typography.titleSmall,modifier=Modifier.padding(top=16.dp,bottom=4.dp))
+                        }
+                        items(people,key={it.id}) {row->
+                            CrmListItem(row.name,listOf(row.jobTitle,row.gender,row.phone).filter(String::isNotBlank).joinToString(" · ")) {open("customer",row.id)}
                         }
                     }
                 }
@@ -191,20 +205,17 @@ internal fun CompanyBusinessScreen(
                 }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ControlButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading && customers.any { it.canRegisterService }) { Text("登记服务") }
-                            ControlTextButton(onClick = { revision++ }, enabled = !loading) { Text("刷新") }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End) {
+                            IconButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading && customers.any { it.canRegisterService }) { Icon(Icons.Outlined.Add,"登记服务") }
+
                         }
-                        if (onOpenStandaloneActivities != null) {
-                            ControlTextButton(onClick = onOpenStandaloneActivities) { Text("独立活动") }
-                        }
+
                     }
                     item {
-                        CrmPicker("服务状态", serviceStatuses.getValue(status), serviceStatuses.entries.map { it.key to it.value }) { status = it }
-                    }
-                    item {
-                        CrmPicker("涉及成员", members.firstOrNull { it.id == employeeId }?.name ?: "所有成员",
-                            listOf(null to "所有成员") + members.map { it.id to it.name }) { employeeId = it }
+                        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.weight(1f)){CrmPicker("服务状态",serviceStatuses.getValue(status),serviceStatuses.entries.map{it.key to it.value}){status=it}}
+                            Box(Modifier.weight(1f)){CrmPicker("涉及成员",members.firstOrNull{it.id==employeeId}?.name ?: "所有成员",listOf(null to "所有成员")+members.map{it.id to it.name}){employeeId=it}}
+                        }
                     }
                     if (visible.isEmpty() && !loading) item {
                         EmptyCard("暂无服务记录", if (customers.isEmpty()) "先到「客户」新建客户，再登记服务。" else "可登记参访、私宴、沙龙等服务。")
@@ -216,13 +227,19 @@ internal fun CompanyBusinessScreen(
                 val row = detail.customer
                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
-                        CrmHeading(row.name, customerKind(row.kind))
-                        if (row.contactName.isNotBlank()) Text("联系人：${row.contactName}")
-                        if (row.phone.isNotBlank()) Text("电话：${row.phone}")
+                        CrmHeading(row.name, row.companyName)
+                        row.grantEndsAt?.let {Text("授权至 ${crmTime(it)}",style=MaterialTheme.typography.labelSmall)}
+                        listOf("姓名" to row.name,"性别" to row.gender,"公司" to row.companyName,"职务" to row.jobTitle,"电话" to row.phone,"身份证号" to row.idNumber,"电子邮箱" to row.email).forEach {(label,value)->
+                            Row(Modifier.fillMaxWidth().padding(vertical=8.dp)) {Text(label,Modifier.width(88.dp),style=MaterialTheme.typography.bodyMedium);Text(value.ifBlank {"未填写"},Modifier.weight(1f))}
+                            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                        }
+                        if(session.role=="FOUNDER")TextButton(onClick={form(CrmAction.GRANT)}){Text("信息授权管理 ›")}
+
+
                     }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (row.canRegisterService) ControlButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading) { Text("登记服务") }
+                            if (row.canRegisterService) IconButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading) { Icon(Icons.Outlined.Add,"登记服务") }
                             if (row.editable) ControlTextButton(onClick = { form(CrmAction.CUSTOMER) }, enabled = !loading) { Text("编辑档案") }
                         }
                     }
@@ -288,10 +305,13 @@ internal fun CompanyBusinessScreen(
     val dismiss = { if (!busy) action = null }
     val row = service?.service
     when (action) {
+        CrmAction.GRANT -> customer?.let {detail-> CrmGrantForm(members,busy,actionError,dismiss) {user,fields,start,end->
+            save({api.grantCrmCustomer(session,detail.customer.id,user,fields,start,end)})
+        }}
         CrmAction.CUSTOMER -> CrmCustomerForm(customer?.customer, busy, actionError, dismiss) { input ->
             save({ api.saveCrmCustomer(session, customer?.customer?.id, input) }) { open("customer", it.id) }
         }
-        CrmAction.SERVICE -> CrmServiceForm(row, customer?.customer, customers, members, busy, actionError, dismiss) { input ->
+        CrmAction.SERVICE -> CrmServiceForm(row, customer?.customer, customers, members, busy, actionError, dismiss, state, model) { input ->
             save({ api.saveCrmService(session, row?.id, input) }) { open("service", it.service.id) }
         }
         CrmAction.COMPLETE -> if (row != null) CrmCompleteForm(busy, actionError, dismiss) { date ->
@@ -345,10 +365,11 @@ private fun CrmHeading(title: String, detail: String? = null) {
 
 @Composable
 private fun CrmListItem(title: String, detail: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+    Surface(onClick = onClick, color = Color.Transparent) {
+        Column(Modifier.fillMaxWidth().padding(vertical=14.dp,horizontal=4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp));HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }

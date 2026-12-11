@@ -58,16 +58,30 @@ class ApiClient(address: String) {
     fun confirmBusinessRecord(session: Session,record: BusinessRecord): BusinessRecord = request("/business/${record.id}/confirm","POST",mapOf("baseRevision" to record.revision),session,BusinessRecord::class.java)
     private inline fun <reified T> crmList(session: Session, path: String): List<T> =
         request("/crm$path", "GET", null, session, object : TypeToken<List<T>>() {}.type)
+    private var customerProfileVerified=false
+    private fun requireCustomerProfileServer(session: Session) {
+        if(customerProfileVerified)return
+        val capabilities=request<com.google.gson.JsonObject>("/crm/capabilities","GET",null,session,com.google.gson.JsonObject::class.java)
+        if((capabilities.get("customerProfileVersion")?.asInt ?: 0)<1)throw ApiException(409,"当前服务器尚未升级完整客户资料接口，请部署配套后端后重试；本次未保存资料。")
+        customerProfileVerified=true
+    }
     internal fun crmMembers(session: Session): List<CrmMember> = crmList(session, "/members")
-    internal fun crmCustomers(session: Session): List<CrmCustomer> = crmList(session, "/customers")
+    internal fun grantCrmCustomer(session: Session,id: Long,userId: Long,fields: Set<String>,start: String,end: String): String? {
+        requireCustomerProfileServer(session)
+        if(fields.isEmpty()){requestVoid("/crm/customers/$id/grants/$userId","DELETE",session);return null}
+        requestVoid("/crm/customers/$id/viewers/$userId","PUT",session)
+        request<com.google.gson.JsonObject>("/crm/customers/$id/grants","PUT",mapOf("userId" to userId,"fields" to fields,"startsAt" to start,"endsAt" to end),session,com.google.gson.JsonObject::class.java)
+        return null
+    }
+    internal fun crmCustomers(session: Session): List<CrmCustomer> = run {requireCustomerProfileServer(session);crmList<CrmCustomer>(session, "/customers").map {it.forDisplay(session.role)}}
     internal fun crmServices(session: Session): List<CrmService> = crmList(session, "/services")
     internal fun crmOrders(session: Session, id: Long): List<CrmOrder> = crmList(session, "/customers/$id/orders")
     internal fun crmCustomer(session: Session, id: Long): CrmCustomerDetail =
-        request("/crm/customers/$id", "GET", null, session, CrmCustomerDetail::class.java)
+        run {requireCustomerProfileServer(session);request<CrmCustomerDetail>("/crm/customers/$id", "GET", null, session, CrmCustomerDetail::class.java).let {it.copy(customer=it.customer.forDisplay(session.role))}}
     internal fun crmService(session: Session, id: Long): CrmServiceDetail =
         request("/crm/services/$id", "GET", null, session, CrmServiceDetail::class.java)
     internal fun saveCrmCustomer(session: Session, id: Long?, input: CrmCustomerInput): CrmCustomer =
-        request("/crm/customers" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmCustomer::class.java)
+        run {requireCustomerProfileServer(session);request<CrmCustomer>("/crm/customers" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmCustomer::class.java).forDisplay(session.role)}
     internal fun saveCrmService(session: Session, id: Long?, input: CrmServiceInput): CrmServiceDetail =
         request("/crm/services" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmServiceDetail::class.java)
     internal fun crmServiceStatus(session: Session, id: Long, status: String, actualAt: String?): CrmServiceDetail =

@@ -32,6 +32,7 @@ internal fun CompanyScreen(
     val sections = rememberSaveableStateHolder()
     var personalWork by rememberSaveable { mutableStateOf(false) }
     var standaloneActivities by rememberSaveable { mutableStateOf(false) }
+    var businessTab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         BusinessNavigation(section) { next ->
             if (next != section) {
@@ -48,9 +49,12 @@ internal fun CompanyScreen(
                 ) {
                     if (standaloneActivities) {
                         BackHandler { standaloneActivities = false }
-                        StandaloneBusinessScreen(state, onRefreshChanged, onExit = { standaloneActivities = false })
+                        Column(Modifier.fillMaxSize()) {
+                            BusinessSubTabs(1) {index->if(index!=1){sections.removeState("business");businessTab=if(index==2)1 else 0;standaloneActivities=false;personalWork=false}}
+                            Box(Modifier.weight(1f)){StandaloneBusinessScreen(state, onRefreshChanged, onExit = { standaloneActivities = false })}
+                        }
                     } else {
-                        CompanyBusinessScreen(state, model, initialEmployeeId = session.userId.takeIf { personalWork },
+                        CompanyBusinessScreen(state, model, initialTab=businessTab, initialEmployeeId = session.userId.takeIf { personalWork },
                             onRefreshChanged = onRefreshChanged,
                             onOpenStandaloneActivities = if (personalWork) null else ({ standaloneActivities = true }))
                     }
@@ -90,6 +94,14 @@ internal fun CompanyScreen(
                 }
                 else -> sections.SaveableStateProvider("calendar") { CalendarScreen(state, model) }
             }
+        }
+    }
+}
+
+@Composable internal fun BusinessSubTabs(selected: Int,onSelect: (Int)->Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
+        listOf("客户","独立活动","业务记录").forEachIndexed {index,label->
+            androidx.compose.material3.OutlinedButton(onClick={onSelect(index)},modifier=Modifier.weight(1f),colors=androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor=if(index==selected)MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)) {Text(label)}
         }
     }
 }

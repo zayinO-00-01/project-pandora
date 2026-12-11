@@ -21,12 +21,13 @@ import com.projectpandora.app.data.*
         if(state.viewRequestsOpen)section=if(AppRoles.canReview(me.role))"requests" else "manager"
     }
     var memberQuery by rememberSaveable(me.userId) {mutableStateOf("")}
+    var collapsed by rememberSaveable(me.server,me.userId) {mutableStateOf(listOf<String>())}
     var reason by rememberSaveable {mutableStateOf("")}
     val enabled=!state.saving && !state.organizationLoading
     val member=state.member
     BackHandler(enabled=member!=null && !state.saving) {model.loadOrganization()}
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp).background(MaterialTheme.colorScheme.surface,MaterialTheme.shapes.medium).panelOutline().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=32.dp)) {
-        item {BackdropTextButton(onClick={if(member!=null)model.loadOrganization() else model.screen("day")},enabled=!state.saving) {Text(if(member!=null)"返回组织" else "返回公司")}}
+        item {SmallBackButton(onClick={if(member!=null)model.loadOrganization() else model.backFromWorkspace()},enabled=!state.saving)}
         if(state.organizationLoading)item {LinearProgressIndicator(Modifier.fillMaxWidth())}
         state.organizationError?.let {item {Hint(it,true,onRetry={if(member!=null)model.openMember(member) else model.loadOrganization()},retryEnabled=enabled)}}
         if(member!=null) {
@@ -52,14 +53,20 @@ import com.projectpandora.app.data.*
                 item {Text("成员工作",style=MaterialTheme.typography.titleLarge)}
                 val allMembers=state.organization?.members.orEmpty()
                 val members=filterMembers(allMembers,memberQuery)
-                item {OutlinedTextField(value=memberQuery,onValueChange={memberQuery=it},label={Text("搜索成员姓名")},placeholder={Text("输入姓名或账号")},singleLine=true,modifier=Modifier.fillMaxWidth(),trailingIcon={if(memberQuery.isNotEmpty())ControlTextButton(onClick={memberQuery=""}) {Text("清空")}})}
+                item {OutlinedTextField(value=memberQuery,onValueChange={memberQuery=it},label={Text("搜索成员姓名")},placeholder={Text("输入姓名或账号")},singleLine=true,modifier=Modifier.fillMaxWidth(),trailingIcon={if(memberQuery.isNotEmpty())ControlTextButton(onClick={memberQuery=""}) {Text("清空")}},colors=inkFieldColors())}
                 item {Text("找到 ${members.size} 位 / 共 ${allMembers.size} 位",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 if(members.isEmpty() && allMembers.isNotEmpty())item {EmptyCard("没有找到匹配的成员","请核对姓名，或清空搜索条件。")}
                 if(allMembers.isEmpty() && !state.organizationLoading && state.organizationError==null)item {Text("暂无可查看的下级，请由管理员维护组织关系。",color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 members.groupBy {it.role}.forEach {(role,users)->
-                    item {Text(AppRoles.label(role),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                    users.forEach {user->item(key="member-${user.id}") {
-                        Surface(onClick={model.openMember(user)},enabled=enabled,color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.45f),contentColor=MaterialTheme.colorScheme.onSurface,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().panelOutline()) {
+                    val expanded=memberQuery.isNotBlank() || role !in collapsed
+                    item(key="role-$role") {Surface(onClick={collapsed=if(role in collapsed)collapsed-role else collapsed+role},color=MaterialTheme.colorScheme.surface) {
+                        Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Text("${AppRoles.label(role)} · ${users.size} 人",modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                            Text(if(expanded)"收起 ⌃" else "展开 ⌄",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)
+                        }
+                    }}
+                    if(expanded)users.forEach {user->item(key="member-${user.id}") {
+                        Surface(onClick={model.openMember(user)},enabled=enabled,color=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.onSurface,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().panelOutline()) {
                             Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                                     Text(user.displayName ?: user.username,style=MaterialTheme.typography.titleSmall)
@@ -82,7 +89,7 @@ import com.projectpandora.app.data.*
                     else if(request?.status=="pending")item {Text("已申请 · 等待上级审批",color=MaterialTheme.colorScheme.secondary);Text(request.reason,style=MaterialTheme.typography.bodyMedium)}
                     else item {
                         if(request!=null)Text(if(request.status=="denied")"申请未获批准，可补充理由后再次申请。" else "授权已撤销，可重新申请。",style=MaterialTheme.typography.bodyMedium)
-                        OutlinedTextField(value=reason,onValueChange={reason=it.take(500)},label={Text("申请理由")},supportingText={Text("${reason.length}/500")},enabled=enabled,modifier=Modifier.fillMaxWidth(),minLines=3)
+                        OutlinedTextField(value=reason,onValueChange={reason=it.take(500)},label={Text("申请理由")},supportingText={Text("${reason.length}/500")},enabled=enabled,modifier=Modifier.fillMaxWidth(),minLines=3,colors=inkFieldColors())
                         ControlButton(onClick={model.requestView(manager.id,reason.trim())},enabled=enabled && reason.isNotBlank(),modifier=Modifier.fillMaxWidth()) {Text(if(state.saving)"提交中…" else "申请查看")}
                     }
                 }
