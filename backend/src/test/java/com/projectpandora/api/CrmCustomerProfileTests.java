@@ -65,14 +65,14 @@ class CrmCustomerProfileTests {
         var grant = new HashMap<String, Object>(Map.of("userId", staff.getId(), "fields", List.of("email", "name"),
             "startsAt", now.plusDays(1), "endsAt", now.plusDays(2)));
         call(staff, "PUT", path + "/grants", grant, 403);
-        call(founder, "PUT", path + "/grants", grant, 204);
+        assertThat(call(founder, "PUT", path + "/grants", grant, 200).path("saved").asBoolean()).isTrue();
         assertThat(call(staff, "GET", path, null, 200).path("customer").path("email").asText("")).isEmpty();
         grant.put("startsAt", now.minusHours(1));
         grant.put("endsAt", now.minusMinutes(5));
-        call(founder, "PUT", path + "/grants", grant, 204);
+        call(founder, "PUT", path + "/grants", grant, 200);
         assertThat(call(staff, "GET", path, null, 200).path("customer").path("email").asText("")).isEmpty();
         grant.put("endsAt", now.plusHours(1));
-        call(founder, "PUT", path + "/grants", grant, 204);
+        call(founder, "PUT", path + "/grants", grant, 200);
         var partial = call(staff, "GET", path, null, 200).path("customer");
         assertThat(partial.path("email").asText()).isEqualTo("test@example.com");
         assertThat(partial.path("contactName").asText()).isEqualTo("李女士");
@@ -86,7 +86,7 @@ class CrmCustomerProfileTests {
         assertThat(call(staff, "GET", "/customers/" + otherId, null, 200).path("customer").path("email").asText("")).isEmpty();
         call(founder, "DELETE", path + "/grants/" + staff.getId(), null, 204);
         assertThat(call(staff, "GET", path, null, 200).path("customer").path("email").asText("")).isEmpty();
-        call(founder, "PUT", path + "/grants", grant, 204);
+        call(founder, "PUT", path + "/grants", grant, 200);
         call(founder, "DELETE", viewer, null, 204);
         call(founder, "PUT", viewer, null, 204);
         assertThat(call(staff, "GET", path, null, 200).path("customer").path("email").asText("")).isEmpty();

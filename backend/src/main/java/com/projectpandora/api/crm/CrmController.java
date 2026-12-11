@@ -71,8 +71,10 @@ class CrmController {
     @GetMapping("/customers/{id}/grants")
     public List<CrmCustomerProfiles.Grant> profileGrants(@PathVariable long id) { return profiles.list(id); }
     @PutMapping("/customers/{id}/grants")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void profileGrant(@PathVariable long id, @RequestBody CrmCustomerProfiles.GrantInput input) { profiles.save(id, input); }
+    public Map<String, Boolean> profileGrant(@PathVariable long id, @RequestBody CrmCustomerProfiles.GrantInput input) {
+        profiles.save(id, input);
+        return Map.of("saved", true);
+    }
     @DeleteMapping("/customers/{id}/grants/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void revokeProfileGrant(@PathVariable long id, @PathVariable long userId) { profiles.revoke(id, userId); }
