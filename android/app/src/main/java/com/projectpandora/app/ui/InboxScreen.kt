@@ -24,6 +24,7 @@ import com.projectpandora.app.data.*
     val colors=MaterialTheme.colorScheme
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),
         contentPadding=PaddingValues(top=4.dp,bottom=28.dp)) {
+        item {SmallBackButton(onClick=model::backFromWorkspace)}
         if(canReview)item {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf("reviews" to "任务审核","messages" to "通知 · "+state.unreadCount).forEachIndexed {index,(key,label)->
