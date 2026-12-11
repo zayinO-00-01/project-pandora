@@ -105,7 +105,7 @@ import java.time.format.DateTimeFormatter
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {TaskPriorityText(task.priority,onLabel=false);Text(taskFeedbackLabel(task),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 Text(task.detail.ifBlank {"暂无任务说明"},style=MaterialTheme.typography.bodyLarge)
                 HorizontalDivider()
-                Text("任务编号：#${task.id}\n创建人：${task.creatorName}\n责任人：${task.assigneeName}\n开始时间：${task.startAt?.let {dueLabel(it)} ?: "未指定"}\n截止时间：${dueLabel(task.dueAt)}",style=MaterialTheme.typography.bodyMedium)
+                Text("创建人：${task.creatorName}\n责任人：${task.assigneeName}\n开始时间：${task.startAt?.let {dueLabel(it)} ?: "未指定"}\n截止时间：${dueLabel(task.dueAt)}",style=MaterialTheme.typography.bodyMedium)
                 CompactLabelRow(contentTags(state,"task",task.id,task.label),onClick=if(state.saving)null else model::openTaskLabel)
             }}}
             if(!task.deleted && !pendingReview && (task.createdBy==mine || task.isResponsible(mine) || isFounder))item {
@@ -234,8 +234,6 @@ internal fun dueLabel(value: String?): String = if(value==null)"未设置" else 
     var discard by remember {mutableStateOf(false)}
     val selected=state.dispatchMembers.firstOrNull {it.id==draft.assigneeId}
     val selectedIds=TaskDispatchValidation.assigneeIds(draft)
-    val editingTask=state.selectedTaskDetail?.takeIf {it.id==draft.taskId} ?: state.tasks.firstOrNull {it.id==draft.taskId}
-    val example=state.session?.role?.let(::taskRoleExample)?.takeIf {prefillTaskExample(draft,it)!=null}
     if(assigneesExpanded)AssigneeDirectoryDialog(state,selectedIds,model::toggleDispatchAssignee,model::loadDispatchMembers) {assigneesExpanded=false}
     val needsApproval=state.session?.role!="FOUNDER"
     if(discard)AlertDialog(modifier=Modifier.panelOutline(MaterialTheme.shapes.extraLarge),onDismissRequest={discard=false},title={Text("放弃未提交的任务？")},text={Text("本机保存的任务输入将被清除。")},
@@ -243,13 +241,6 @@ internal fun dueLabel(value: String?): String = if(value==null)"未设置" else 
     LazyColumn(Modifier.fillMaxSize().imePadding().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=28.dp)) {
         item {BackdropTextButton(onClick=model::closeDispatch,enabled=enabled) {Text("返回 · 保留输入")}}
         item {ScreenHeading(if(draft.taskId==null)"新建任务" else "编辑任务","")}
-        if(example!=null)item {
-            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                Text("岗位示例 · 尚未创建",style=MaterialTheme.typography.labelLarge)
-                Text(example.title,style=MaterialTheme.typography.bodyMedium)
-                ControlTextButton(onClick=model::useTaskRoleExample,enabled=enabled) {Text("填入草稿")}
-            }
-        }
         item {OutlinedTextField(value=draft.title,onValueChange={model.changeDispatch(title=it.take(128))},enabled=enabled,label={Text("事项名称（必填）")},singleLine=true,supportingText={Text("${draft.title.length} / 128")},modifier=Modifier.fillMaxWidth())}
         item {Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
             state.workspaceError?.let {Hint("标签或审核连接异常：$it",true)}
@@ -257,7 +248,7 @@ internal fun dueLabel(value: String?): String = if(value==null)"未设置" else 
             if(draft.taskId==null)Text("多位责任人共同处理一条任务，共用状态和进度。",style=MaterialTheme.typography.bodySmall)
             if(state.dispatchLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
             ControlOutlinedButton(onClick={assigneesExpanded=true},enabled=enabled && draft.taskId==null && !state.dispatchLoading,modifier=Modifier.fillMaxWidth()) {
-                Text(if(draft.taskId==null)"选择责任人" else editingTask?.assigneeName ?: selected?.displayName ?: selected?.username.orEmpty(),maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(if(draft.taskId==null)"选择责任人" else state.selectedTaskDetail?.assigneeName ?: selected?.displayName ?: selected?.username.orEmpty(),maxLines=2,overflow=TextOverflow.Ellipsis)
             }
             val names=selectedIds.mapNotNull {id->state.dispatchMembers.firstOrNull {it.id==id}?.let {it.displayName ?: it.username}}
             if(draft.taskId==null && names.isNotEmpty())Text("已选 ${names.size} 人：${names.joinToString("、")}",
