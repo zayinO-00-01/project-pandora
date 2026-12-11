@@ -19,12 +19,14 @@ class CrmController {
     private final CrmWorkspace work;
     private final CrmCommerce commerce;
     private final CrmContracts contracts;
+    private final CrmCustomerProfiles profiles;
 
-    CrmController(CrmAccess access, CrmWorkspace work, CrmCommerce commerce, CrmContracts contracts) {
+    CrmController(CrmAccess access, CrmWorkspace work, CrmCommerce commerce, CrmContracts contracts, CrmCustomerProfiles profiles) {
         this.access = access;
         this.work = work;
         this.commerce = commerce;
         this.contracts = contracts;
+        this.profiles = profiles;
     }
 
     record Text(String text) {}
@@ -66,6 +68,15 @@ class CrmController {
     @DeleteMapping("/customers/{id}/contact-viewers/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void revokeContactViewer(@PathVariable long id, @PathVariable long userId) { work.setContactViewer(id, userId, false); }
+    @GetMapping("/customers/{id}/grants")
+    public List<CrmCustomerProfiles.Grant> profileGrants(@PathVariable long id) { return profiles.list(id); }
+    @PutMapping("/customers/{id}/grants")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void profileGrant(@PathVariable long id, @RequestBody CrmCustomerProfiles.GrantInput input) { profiles.save(id, input); }
+    @DeleteMapping("/customers/{id}/grants/{userId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void revokeProfileGrant(@PathVariable long id, @PathVariable long userId) { profiles.revoke(id, userId); }
+
     @GetMapping("/customers/{id}/orders")
     public List<CrmCommerce.OrderView> orders(@PathVariable long id) { return commerce.orders(id); }
     @GetMapping("/services")

@@ -110,7 +110,11 @@ import java.time.format.DateTimeFormatter
     WorkspaceBackground(Modifier.matchParentSize())
     Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(MaterialTheme.colorScheme.background))
     Scaffold(containerColor=Color.Transparent,contentColor=MaterialTheme.colorScheme.onBackground,topBar={if(state.screen!="labels" && state.editor==null)Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top=12.dp,bottom=6.dp),contentAlignment=Alignment.TopCenter) {TopAppBar(modifier=Modifier.widthIn(max=600.dp).fillMaxWidth(),expandedHeight=headerHeight,windowInsets=WindowInsets(0,0,0,0),navigationIcon={
-        if(state.screen!="profile")IconButton(onClick={feedback();model.loadNotifications();model.screen("inbox")},enabled=!state.saving,modifier=Modifier.size(48.dp).padding(2.dp).background(MaterialTheme.colorScheme.surface,MaterialTheme.shapes.small)) {
+        if(state.screen=="inbox" && state.selectedTaskId==null && !state.dispatchOpen) {
+            Box(Modifier.size(48.dp),contentAlignment=Alignment.Center) {
+                SmallBackButton(onClick=model::backFromWorkspace,enabled=!state.saving)
+            }
+        } else if(state.screen!="profile")IconButton(onClick={feedback();model.loadNotifications();model.screen("inbox")},enabled=!state.saving,modifier=Modifier.size(48.dp).padding(2.dp).background(MaterialTheme.colorScheme.surface,MaterialTheme.shapes.small)) {
             Box(Modifier.fillMaxSize()) {
                 Icon(painterResource(R.drawable.console_bell),contentDescription="消息",modifier=Modifier.align(Alignment.Center).size(21.dp))
                 if(state.unreadCount>0)Badge(modifier=Modifier.align(Alignment.TopEnd).padding(end=2.dp,top=2.dp)) {

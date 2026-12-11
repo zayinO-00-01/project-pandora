@@ -4,8 +4,18 @@ internal data class CrmMember(val id: Long, val name: String)
 internal data class CrmCustomer(
     val id: Long, val kind: String, val name: String, val contactName: String, val phone: String, val editable: Boolean,
     val canRegisterService: Boolean = false,
+    val companyName: String? = null, val gender: String? = null, val jobTitle: String? = null,
+    val idNumber: String? = null, val email: String? = null, val cooperation: String? = null,
+    val allowedFields: Set<String>? = null, val grantEndsAt: String? = null, val grantRemainingMillis: Long? = null,
+    @Transient val localGrantDeadline: Long? = null,
 )
-internal data class CrmCustomerInput(val kind: String, val name: String, val contactName: String, val phone: String)
+internal data class CrmCustomerInput(
+    val kind: String, val name: String, val contactName: String, val phone: String,
+    val companyName: String, val gender: String, val jobTitle: String, val idNumber: String,
+    val email: String, val cooperation: String,
+)
+internal data class CrmCapabilities(val customerProfileVersion: Int)
+internal data class CrmProfileGrant(val userId: Long, val fields: Set<String>, val startsAt: String, val endsAt: String)
 internal data class CrmCustomerDetail(val customer: CrmCustomer, val services: List<CrmService>)
 internal data class CrmService(
     val id: Long, val customerId: Long, val customerName: String, val owner: CrmMember, val kind: String, val status: String,

@@ -1,5 +1,6 @@
 package com.projectpandora.app.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,11 +12,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.projectpandora.app.AppState
 import com.projectpandora.app.PandoraViewModel
 import com.projectpandora.app.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -72,6 +77,34 @@ internal fun CompanyBusinessScreen(
     var orderTarget by remember(route) { mutableStateOf<CrmOrder?>(null) }
     var useTarget by remember(route) { mutableStateOf<CrmCardUse?>(null) }
     val updateRefresh by rememberUpdatedState(onRefreshChanged)
+    val nextGrantEnd = (listOfNotNull(customer?.customer) + customers).mapNotNull { it.localGrantDeadline }.minOrNull()
+    fun dropExpiredGrants() {
+        val now = SystemClock.elapsedRealtime()
+        customers = customers.filter { it.localGrantDeadline?.let { end -> end > now } != false }
+        if (customer?.customer?.localGrantDeadline?.let { it <= now } == true) customer = null
+    }
+    LaunchedEffect(session, nextGrantEnd) {
+        if (nextGrantEnd == null) return@LaunchedEffect
+        delay((nextGrantEnd - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        dropExpiredGrants()
+        revision++
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(session, lifecycle) {
+        var stopped = false
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) stopped = true
+            if (event == Lifecycle.Event.ON_START && stopped && !isFounder) {
+                stopped = false
+                dropExpiredGrants()
+                customer = null
+                customers = emptyList()
+                revision++
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     DisposableEffect(Unit) {
         updateRefresh { if (!busy) revision++ }
         onDispose { updateRefresh(null) }
@@ -124,6 +157,10 @@ internal fun CompanyBusinessScreen(
     LaunchedEffect(session, route, revision) {
         loading = true
         error = null
+        if (!isFounder) {
+            if (route.startsWith("customer/")) customer = null
+            if (route == "list") customers = emptyList()
+        }
         try {
             when {
                 route.startsWith("customer/") -> {
@@ -163,7 +200,10 @@ internal fun CompanyBusinessScreen(
             } else {
                 error = e.message ?: "暂时无法读取客户与业务，请重试"
             }
-        } finally { loading = false }
+        } finally {
+            dropExpiredGrants()
+            loading = false
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -259,6 +299,12 @@ internal fun CompanyBusinessScreen(
                         CrmHeading(row.name, customerKind(row.kind))
                         if (row.contactName.isNotBlank()) Text("联系人：${row.contactName}")
                         if (row.phone.isNotBlank()) Text("电话：${row.phone}")
+                        listOf("所属公司" to row.companyName, "性别" to customerGender(row.gender),
+                            "职务" to row.jobTitle, "身份证号" to row.idNumber, "邮箱" to row.email,
+                            "合作状态" to customerCooperation(row.cooperation)).forEach { (label, value) ->
+                            if (!value.isNullOrBlank()) Text("$label：$value")
+                        }
+                        row.grantEndsAt?.let { Text("字段授权至 ${crmTime(it)}", style = MaterialTheme.typography.bodySmall) }
                     }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -403,6 +449,9 @@ private fun CrmCustomerAccessDialog(
     val scope = rememberCoroutineScope()
     var viewers by remember { mutableStateOf<Set<Long>?>(null) }
     var contactViewers by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var supported by remember { mutableStateOf(false) }
+    var profileGrants by remember { mutableStateOf<Map<Long, CrmProfileGrant>>(emptyMap()) }
+    var editingMember by remember { mutableStateOf<CrmMember?>(null) }
     var loading by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -412,11 +461,14 @@ private fun CrmCustomerAccessDialog(
         loading = true
         error = null
         try {
-            val (visible, contacts) = withContext(Dispatchers.IO) {
-                api.crmCustomerViewers(session, customer.id).toSet() to api.crmCustomerContactViewers(session, customer.id).toSet()
+            val (visible, contacts, grants) = withContext(Dispatchers.IO) {
+                Triple(api.crmCustomerViewers(session, customer.id).toSet(), api.crmCustomerContactViewers(session, customer.id).toSet(),
+                    if (api.crmCustomerProfileSupported(session)) api.crmCustomerProfileGrants(session, customer.id) else null)
             }
             viewers = visible
             contactViewers = contacts
+            supported = grants != null
+            profileGrants = grants.orEmpty().associateBy { it.userId }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -424,6 +476,26 @@ private fun CrmCustomerAccessDialog(
             error = e.message ?: "无法读取可见权限"
         } finally {
             loading = false
+        }
+    }
+
+    fun changeProfile(userId: Long, grant: CrmProfileGrant?) {
+        if (saving || loading) return
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (grant == null) api.revokeCrmCustomerProfileGrant(session, customer.id, userId)
+                    else api.setCrmCustomerProfileGrant(session, customer.id, grant)
+                }
+                profileGrants = if (grant == null) profileGrants - userId else profileGrants + (userId to grant)
+                editingMember = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "无法更新字段授权，请重试"
+            } finally { saving = false }
         }
     }
 
@@ -440,7 +512,10 @@ private fun CrmCustomerAccessDialog(
                 if (contactOnly) contactViewers = if (granted) contactViewers + userId else contactViewers - userId
                 else {
                     viewers = viewers?.let { if (granted) it + userId else it - userId }
-                    if (!granted) contactViewers = contactViewers - userId
+                    if (!granted) {
+                        contactViewers = contactViewers - userId
+                        profileGrants = profileGrants - userId
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -450,6 +525,13 @@ private fun CrmCustomerAccessDialog(
                 saving = false
             }
         }
+    }
+
+    val editor = editingMember
+    if (editor != null) {
+        CrmProfileGrantForm(editor, profileGrants[editor.id], saving, error,
+            { if (!saving) { editingMember = null; error = null } }) { changeProfile(editor.id, it) }
+        return
     }
 
     AlertDialog(
@@ -484,9 +566,23 @@ private fun CrmCustomerAccessDialog(
                                 if (hasAccess) {
                                     val hasContact = member.id in contactViewers
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("完整联系方式", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                        Text("长期查看完整联系方式", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                                         Switch(checked = hasContact, enabled = !saving && employees.any { it.id == member.id },
                                             onCheckedChange = { changeAccess(member.id, it, contactOnly = true) })
+                                    }
+                                    if (supported) {
+                                        val grant = profileGrants[member.id]
+                                        if (grant != null) Text("授权时段 ${crmTime(grant.startsAt)} 至 ${crmTime(grant.endsAt)}",
+                                            style = MaterialTheme.typography.bodySmall)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            ControlTextButton(onClick = { error = null; editingMember = member },
+                                                enabled = !saving && employees.any { it.id == member.id }) {
+                                                Text(if (grant == null) "限时字段授权" else "编辑限时授权")
+                                            }
+                                            if (grant != null) ControlTextButton(onClick = { changeProfile(member.id, null) }, enabled = !saving) {
+                                                Text("撤销限时授权")
+                                            }
+                                        }
                                     }
                                 }
                             }

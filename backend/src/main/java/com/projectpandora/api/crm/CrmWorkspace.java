@@ -6,7 +6,9 @@ import com.projectpandora.api.crm.CrmAccess.Scope;
 import com.projectpandora.api.notification.NotificationService;
 import com.projectpandora.api.task.TaskService;
 import com.projectpandora.api.user.Role;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,19 +20,29 @@ class CrmWorkspace {
     private final CrmAccess access;
     private final TaskService tasks;
     private final NotificationService notifications;
+    private final CrmCustomerProfiles profiles;
 
-    CrmWorkspace(CrmStore db, CrmAccess access, TaskService tasks, NotificationService notifications) {
+    CrmWorkspace(CrmStore db, CrmAccess access, TaskService tasks, NotificationService notifications, CrmCustomerProfiles profiles) {
         this.db = db;
         this.access = access;
         this.tasks = tasks;
         this.notifications = notifications;
+        this.profiles = profiles;
     }
 
-    record CustomerInput(String kind, String name, String contactName, String phone) {}
+    record CustomerInput(String kind, String name, String contactName, String phone, String companyName, String gender,
+                         String jobTitle, String idNumber, String email, String cooperation) {
+        CustomerInput(String kind, String name, String contactName, String phone) {
+            this(kind, name, contactName, phone, null, null, null, null, null, null);
+        }
+    }
     record Customer(long id, String kind, String name, String contactName, String phone, long createdBy,
-                    LocalDateTime createdAt) {}
+                    LocalDateTime createdAt, String companyName, String gender, String jobTitle,
+                    String idNumber, String email, String cooperation) {}
     record CustomerView(long id, String kind, String name, String contactName, String phone,
-                        boolean editable, boolean canRegisterService, LocalDateTime createdAt) {}
+                        boolean editable, boolean canRegisterService, LocalDateTime createdAt, String companyName,
+                        String gender, String jobTitle, String idNumber, String email, String cooperation,
+                        Set<String> allowedFields, LocalDateTime grantEndsAt, Long grantRemainingMillis) {}
     record ServiceInput(Long customerId, String kind, LocalDateTime scheduledAt, String description, Set<Long> participantIds) {}
     record ServiceRow(long id, long customerId, long ownerId, String kind, String status, LocalDateTime scheduledAt,
                       LocalDateTime actualAt, String description, long receivableCents, LocalDateTime createdAt,
@@ -54,7 +66,8 @@ class CrmWorkspace {
 
     private record Visibility(List<ServiceRow> services, Map<Long, Set<Long>> participants,
                               Map<Long, List<ServiceRow>> servicesByCustomer,
-                              Map<Long, Boolean> customerGrants, Map<Long, Long> balances) {}
+                              Map<Long, Boolean> customerGrants, Map<Long, Long> balances,
+                              Map<Long, CrmCustomerProfiles.Grant> profileGrants) {}
 
     private Visibility visibility(Scope scope) {
         var services = db.rows(ServiceRow.class, "SELECT * FROM crm_services ORDER BY scheduled_at DESC,id DESC");
@@ -72,7 +85,7 @@ class CrmWorkspace {
             SELECT service_id,SUM(CASE WHEN direction='RECEIPT' THEN amount_cents ELSE -amount_cents END) AS net
             FROM crm_cash WHERE service_id IS NOT NULL GROUP BY service_id
             """)) balances.put(p.serviceId(), p.net());
-        return new Visibility(services, participants, grouped, grants, balances);
+        return new Visibility(services, participants, grouped, grants, balances, profiles.active(scope));
     }
 
     private boolean visible(Scope scope, Visibility all, ServiceRow service) {
@@ -85,17 +98,34 @@ class CrmWorkspace {
     }
 
     private CustomerView view(Scope scope, Visibility all, Customer row) {
-        return customerView(row, scope.founder() || Boolean.TRUE.equals(all.customerGrants().get(row.id())),
-            scope.founder(), true);
+        var grant = all.profileGrants().get(row.id());
+        long remaining = grant == null ? 0 : Duration.between(LocalDateTime.now(ZoneId.of(ZONE)), grant.endsAt()).toMillis();
+        if (remaining <= 0) grant = null;
+        var fields = new HashSet<>(scope.founder() ? CrmCustomerProfiles.FIELDS : grant == null ? Set.<String>of() : grant.fields());
+        if (Boolean.TRUE.equals(all.customerGrants().get(row.id()))) fields.addAll(Set.of("contactName", "phone"));
+        return customerView(row, fields, scope.founder(), true, grant == null ? null : grant.endsAt(), grant == null ? null : remaining);
     }
 
     static CustomerView customerView(Customer row, boolean full, boolean editable, boolean canRegisterService) {
+        return customerView(row, full ? Set.of("contactName", "phone") : Set.of(), editable, canRegisterService, null, null);
+    }
+
+    private static CustomerView customerView(Customer row, Set<String> fields, boolean editable,
+                                             boolean canRegisterService, LocalDateTime grantEndsAt, Long remaining) {
         String phone = row.phone(), contact = row.contactName();
-        if (!full) {
-            phone = phone.isBlank() ? "" : "****" + (phone.length() > 4 ? phone.substring(phone.length() - 4) : "");
+        if (!fields.contains("phone")) phone = phone.isBlank() ? "" : "****" + (phone.length() > 4 ? phone.substring(phone.length() - 4) : "");
+        if (!fields.contains("name") && !fields.contains("contactName"))
             contact = contact.isBlank() ? "" : contact.substring(0, contact.offsetByCodePoints(0, 1)) + "**";
-        }
-        return new CustomerView(row.id(), row.kind(), row.name(), contact, phone, editable, canRegisterService, row.createdAt());
+        var allowed = new HashSet<>(fields);
+        if (fields.contains("contactName")) allowed.add("name"); // 0.10.54 uses name for the contact field too.
+        return new CustomerView(row.id(), row.kind(), row.name(), contact, phone, editable, canRegisterService, row.createdAt(),
+            visibleField(fields, "companyName", row.companyName()), visibleField(fields, "gender", row.gender()),
+            visibleField(fields, "jobTitle", row.jobTitle()), visibleField(fields, "idNumber", row.idNumber()),
+            visibleField(fields, "email", row.email()), visibleField(fields, "cooperation", row.cooperation()), Set.copyOf(allowed), grantEndsAt, remaining);
+    }
+
+    private static String visibleField(Set<String> fields, String key, String value) {
+        return fields.contains(key) ? value : "";
     }
 
     @Transactional(readOnly = true)
@@ -138,7 +168,13 @@ class CrmWorkspace {
         String phone = optional(input.phone(), 30, "联系电话");
         if (!phone.isEmpty() && (!phone.matches("[0-9+() -]+") || phoneKey(phone).length() < 5))
             throw bad("联系电话格式不正确");
-        return new CustomerInput(input.kind(), name, contact, phone);
+        return new CustomerInput(input.kind(), name, contact, phone, profileField(input.companyName(), 120, "公司"),
+            profileField(input.gender(), 16, "性别"), profileField(input.jobTitle(), 120, "职务"),
+            profileField(input.idNumber(), 32, "身份证号"), profileField(input.email(), 254, "邮箱"),
+            profileField(input.cooperation(), 32, "合作状态"));
+    }
+    private static String profileField(String value, int max, String label) {
+        return value == null ? null : optional(value, max, label);
     }
     static String phoneKey(String value) { return value.replaceAll("[^0-9]", ""); }
 
@@ -183,6 +219,11 @@ class CrmWorkspace {
         if (id == null) id = insertCustomer(clean, scope.id());
         else db.write("UPDATE crm_customers SET kind=?,name=?,contact_name=?,phone=?,name_key=?,phone_key=? WHERE id=?",
             clean.kind(), clean.name(), clean.contactName(), clean.phone(), key(clean.name()), phoneKey(clean.phone()), id);
+        db.write("""
+            UPDATE crm_customers SET company_name=COALESCE(?,company_name),gender=COALESCE(?,gender),
+                job_title=COALESCE(?,job_title),id_number=COALESCE(?,id_number),email=COALESCE(?,email),
+                cooperation=COALESCE(?,cooperation) WHERE id=?
+            """, clean.companyName(), clean.gender(), clean.jobTitle(), clean.idNumber(), clean.email(), clean.cooperation(), id);
         return view(scope, visibility(scope), customer(id));
     }
 
