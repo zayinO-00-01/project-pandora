@@ -117,9 +117,10 @@ class CrmWorkspace {
         if (!fields.contains("name") && !fields.contains("contactName"))
             contact = contact.isBlank() ? "" : contact.substring(0, contact.offsetByCodePoints(0, 1)) + "**";
         var allowed = new HashSet<>(fields);
+        allowed.add("gender");
         if (fields.contains("contactName")) allowed.add("name"); // 0.10.54 uses name for the contact field too.
         return new CustomerView(row.id(), row.kind(), row.name(), contact, phone, editable, canRegisterService, row.createdAt(),
-            visibleField(fields, "companyName", row.companyName()), visibleField(fields, "gender", row.gender()),
+            visibleField(fields, "companyName", row.companyName()), row.gender(),
             visibleField(fields, "jobTitle", row.jobTitle()), visibleField(fields, "idNumber", row.idNumber()),
             visibleField(fields, "email", row.email()), visibleField(fields, "cooperation", row.cooperation()), Set.copyOf(allowed), grantEndsAt, remaining);
     }
@@ -442,6 +443,15 @@ class CrmWorkspace {
             event(id, input.customerId(), scope, "UPDATED", "修改服务安排");
         }
         saveParticipants(id, people);
+        if (scope.founder()) {
+            var existing = all.participants().getOrDefault(id, Set.of());
+            var time = date.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            for (long person : people) {
+                if (person == scope.id() || existing.contains(person)) continue;
+                notifications.notifyReference(person, "crm-service-assigned", "新的接待任务",
+                    "创始人已安排你参与接待，计划时间为 " + time + "（北京时间）。请查看服务安排。", id);
+            }
+        }
         return serviceDetail(scope, id);
     }
     @Transactional

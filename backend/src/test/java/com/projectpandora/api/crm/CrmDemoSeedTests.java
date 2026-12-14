@@ -75,6 +75,24 @@ class CrmDemoSeedTests {
         assertThat(seed.load(accounts)).contains("新增 0 条");
         assertThat(tables.keySet().stream().collect(Collectors.toMap(table -> table, this::count))).isEqualTo(tables);
         assertThat(count("notifications")).isEqualTo(1);
+        long links = count("crm_service_tasks");
+        long tasks = count("dispatch_tasks");
+        assertThat(seed.load(accounts, true)).contains("60 条接待活动、120 条关联任务");
+        assertThat(count("crm_services")).isEqualTo(96);
+        assertThat(count("dispatch_tasks")).isEqualTo(tasks + 120);
+        assertThat(count("crm_service_tasks")).isEqualTo(links + 120);
+        assertThat(db.queryForList("SELECT COUNT(*) FROM crm_services WHERE id IN (SELECT service_id FROM crm_service_tasks GROUP BY service_id HAVING COUNT(*)=2) GROUP BY kind",Long.class))
+            .containsExactlyInAnyOrder(12L,12L,12L,12L,12L);
+        assertThat(countDemoTasks("status='done'")).isEqualTo(15);
+        assertThat(countDemoTasks("review_status='pending_done'")).isEqualTo(5);
+        assertThat(countDemoTasks("review_status='rejected'")).isEqualTo(5);
+        assertThat(seed.load(accounts,true)).contains("新增 0 条");
+        assertThat(count("dispatch_tasks")).isEqualTo(tasks+120);
+        assertThat(count("crm_services")).isEqualTo(96);
+    }
+
+    private long countDemoTasks(String predicate) {
+        return db.queryForObject("SELECT COUNT(*) FROM dispatch_tasks WHERE title LIKE '【二期演示】%' AND "+predicate, Long.class);
     }
 
     private long count(String table) {

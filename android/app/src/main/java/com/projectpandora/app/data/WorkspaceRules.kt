@@ -70,17 +70,17 @@ fun taskIsApproved(task: DispatchTask)=task.approvalStatus==null || task.approva
 fun taskHasPendingReview(task: DispatchTask,records: List<TaskReview> = emptyList()) =
     isPendingReview(task.reviewStatus) || records.any {it.taskId==task.id && it.status=="pending"}
 fun taskCanReportProgress(task: DispatchTask,records: List<TaskReview> = emptyList())=
-    taskIsApproved(task) && !task.deleted && !taskHasPendingReview(task,records)
+    taskIsApproved(task) && task.status!="done" && !task.deleted && !taskHasPendingReview(task,records)
 fun taskApprovalExpired(task: DispatchTask) =
     task.approvalStatus == "rejected" && task.approvalNote?.startsWith("超时关闭") == true
 fun taskFeedbackLabel(task: DispatchTask)=when(task.approvalStatus) {
     "pending"->"待上级审核"
     "rejected"->if(taskApprovalExpired(task)) "超时关闭" else "审核未通过"
-    else->when(taskDisplayState(task)){"done"->"已完成";"overdue"->"已逾期";"doing"->"进行中";else->"待开始"}
+    else->if(task.reviewStatus=="pending_done")"待审核" else when(taskDisplayState(task)){"done"->"已完成";"overdue"->"已逾期";"doing"->"进行中";else->"待开始"}
 
 }
 fun taskReviewLabel(reviewStatus: String?): String? = when(reviewStatus) {
-    "pending_done"->"待验收";"pending_change"->"变更待审";"pending_delete"->"删除待审"
+    "pending_done"->"完成待审核";"pending_change"->"变更待审";"pending_delete"->"删除待审"
     "rejected"->"已驳回";else->null
 }
 fun isPendingReview(reviewStatus: String?): Boolean =

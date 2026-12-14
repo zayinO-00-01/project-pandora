@@ -29,9 +29,11 @@ public class TaskService {
     private final TaskKeywordRepository keywords;
     private final TaskReviewRepository keywordReviews;
     private final TaskNoteRepository notes;
-    public TaskService(TaskRepository tasks,UserRepository users,AccessService access,OrganizationGuard organization,
+    private final TaskExpiryService expiry;
+    public TaskService(TaskExpiryService expiry,TaskRepository tasks,UserRepository users,AccessService access,OrganizationGuard organization,
             TaskEventRepository events,NotificationService notifications,ObjectMapper json,
             com.projectpandora.api.label.LabelService labels,TaskKeywordRepository keywords,TaskReviewRepository keywordReviews,TaskNoteRepository notes,com.projectpandora.api.label.ContentLabelStore contentLabels) {
+        this.expiry=expiry;
         this.contentLabels=contentLabels;
         this.tasks=tasks;this.users=users;this.access=access;this.organization=organization;this.events=events;
         this.notifications=notifications;this.json=json;this.labels=labels;this.keywords=keywords;this.keywordReviews=keywordReviews;
@@ -42,7 +44,18 @@ public class TaskService {
         if(!canReadDetail(task,me)) throw new ApiException(403,"无权查看该任务");
         var expiryHistory = events.findByTaskIdAndEventTypeOrderByIdDesc(id, TaskEventEntity.APPROVAL_EXPIRED).stream()
             .map(event -> new TaskResponse.ApprovalExpiry(event.getCreatedAt(), event.getNote())).toList();
-        return TaskResponse.from(task, expiryHistory);
+        var history=events.findTop12ByTaskIdAndEventTypeInOrderByIdDesc(id,
+                List.of("completion_requested","completion_approved","completion_rejected","progress_approved","progress_direct"))
+            .stream().map(event -> new TaskResponse.Milestone(event.getCreatedAt(),
+                users.findById(event.getActorId()).map(TaskService::displayName).orElse("原成员"),
+                switch(event.getEventType()) {
+                    case "completion_requested" -> "提交完成申请";
+                    case "completion_approved" -> "审核通过，任务已完成";
+                    case "completion_rejected" -> "退回修改："+event.getNote();
+                    case "progress_direct" -> "更新了任务进度";
+                    default -> "进度汇报已审核通过";
+                })).toList();
+        return TaskResponse.from(task, expiryHistory, history);
     }
     public Optional<TaskResponse> readableDetail(Long id) {
         var me=access.assertBusiness();
@@ -220,6 +233,7 @@ public class TaskService {
         if(!canReview(me.getId(),me.getRole(),task)) throw new ApiException(403,"仅创建人的当前直属上级可以审批任务");
         if(!"pending".equals(task.getApprovalStatus())) throw new ApiException(409,"任务已审批，不能重复操作");
         if("approved".equals(request.decision()))assertSchedule(task.getStartAt(),task.getDueAt());
+        requireLiveReview(task,null);
         task.review(request.decision(),request.note(),me.getId());
         logEvent(id,"approval_"+request.decision(),me.getId(),request.note());
         notifyUser(task.getCreator().getId(),me.getId(),"task_approval_"+request.decision(),"任务创建审批结果",
@@ -239,15 +253,39 @@ public class TaskService {
             && reviewerId.equals(author.getManagerId()) && AccessService.rank(reviewerRole)>AccessService.rank(author.getRole());
     }
     @Transactional
+    public TaskResponse requestCompletion(Long id) {
+        organization.lock();
+        var me=access.assertBusiness();
+        var task=activeTask(id);
+        if(!me.getId().equals(task.getCreator().getId())) throw new ApiException(403,"仅任务创建人可以申请完成");
+        noPending(task);
+        if(!"approved".equals(task.getApprovalStatus()) || "done".equals(task.getStatus()))
+            throw new ApiException(409,"当前任务不能申请完成");
+        if(task.getStartAt()==null || task.getStartAt().isAfter(Instant.now()))
+            throw new ApiException(409,"请先设置开始时间并等待任务开始");
+        var manager=reviewer(task.getCreator());
+        requireLiveReview(task,null);
+        task.setReviewStatus("pending_done");
+        task.setReviewReason(null);
+        task.setReviewedBy(null);
+        task.setLifecycleReviewedAt(null);
+        logEvent(id,"completion_requested",me.getId(),"提交完成申请");
+        notifyUser(manager.getId(),me.getId(),"done_pending","任务完成待审核",
+            "「"+task.getTitle()+"」任务已完成，请审核。提交人："+displayName(task.getCreator()),id);
+        return TaskResponse.from(task);
+    }
+
+    @Transactional
     public TaskResponse updateProgress(Long id,ProgressRequest request) {
         organization.lock();var me=access.assertBusiness();var task=activeTask(id);
         if(!task.hasAssignee(me.getId())) throw new ApiException(403,"只有责任人可以更新进度");
         if(!"approved".equals(task.getApprovalStatus())) throw new ApiException(409,"任务审批通过后才能更新进度");
         noPending(task);
         String state=request.resolvedStatus();
+        if("done".equals(state) || "done".equals(task.getStatus())) throw new ApiException(409,"完成任务须由创建人提交上级审核");
         if(me.getRole()==Role.FOUNDER) {
             applyProgress(task,new ProgressRequest(request.progress(),request.progressNote(),state),me.getId());
-            logEvent(id,"progress_approved",me.getId(),"创始人本人更新进度");
+            logEvent(id,"progress_direct",me.getId(),"创始人本人更新进度");
             notifyParticipants(task,me.getId(),"task","任务进度已更新",task.getTitle());
             return TaskResponse.from(tasks.saveAndFlush(task));
         }
@@ -255,6 +293,7 @@ public class TaskService {
         return TaskResponse.from(task);
     }
     private void applyProgress(TaskEntity task,ProgressRequest progress,Long reviewer) {
+        if("done".equals(progress.resolvedStatus()) || "done".equals(task.getStatus())) throw new ApiException(409,"请退回旧进度申请，由创建人重新申请完成");
         task.updateProgress(progress.resolvedStatus(),progress.progress(),progress.progressNote());
         task.setReviewStatus("none");task.setReviewReason(null);task.setReviewedBy(reviewer);task.setLifecycleReviewedAt(Instant.now());
     }
@@ -287,6 +326,7 @@ public class TaskService {
             notifyParticipants(task,me.getId(),"task","任务已更新",task.getTitle());
         } else {
             var manager=reviewer(task.getCreator());
+            requireLiveReview(task,null);
             task.setPendingChange(payloadJson(request));task.setReviewStatus("pending_change");task.setReviewReason(null);
             logEvent(id,"review_requested",me.getId(),"提交任务变更待直属上级审核");
             notifyUser(manager.getId(),me.getId(),"change_pending","变更待你审核",displayName(task.getCreator())+" 申请修改「"+task.getTitle()+"」，请审核。",id);
@@ -311,17 +351,18 @@ public class TaskService {
         String rs=task.getReviewStatus();
         if(!rs.startsWith("pending_")) throw new ApiException(400,"当前没有待审事项");
         assertReviewer(task,me.getId());
+        requireLiveReview(task,task.getPendingChange());
         String note=request==null?null:request.note();
         switch(rs) {
-            case "pending_done" -> task.setReviewStatus("approved");
+            case "pending_done" -> {task.updateProgress("done",100,task.getProgressNote());task.setReviewStatus("approved");}
             case "pending_change" -> {applyPendingChange(task);task.setReviewStatus("none");}
             case "pending_delete" -> {softDelete(task,me.getId());task.setReviewStatus("approved");}
             default -> {}
         }
         task.setReviewReason(note);task.setReviewedBy(me.getId());task.setLifecycleReviewedAt(Instant.now());
-        logEvent(id,"approved",me.getId(),note==null||note.isBlank()?"审核通过":note);
+        logEvent(id,"pending_done".equals(rs)?"completion_approved":"approved",me.getId(),note==null||note.isBlank()?"审核通过":note);
         switch(rs) {
-            case "pending_done" -> notifyAssignees(task,me.getId(),"done_approved","验收通过",
+            case "pending_done" -> notifyParticipants(task,me.getId(),"done_approved","验收通过",
                 "你的任务「"+task.getTitle()+"」已通过验收。");
             case "pending_change" -> notifyParticipants(task,me.getId(),"change_approved","变更已通过",
                 "「"+task.getTitle()+"」的修改已通过。");
@@ -339,16 +380,17 @@ public class TaskService {
         String rs=task.getReviewStatus();
         if(!rs.startsWith("pending_")) throw new ApiException(400,"当前没有待审事项");
         assertReviewer(task,me.getId());
+        requireLiveReview(task,task.getPendingChange());
         switch(rs) {
-            case "pending_done" -> {task.updateProgress("doing",null,request.note());task.setReviewStatus("rejected");}
+            case "pending_done" -> {if("done".equals(task.getStatus())) task.updateProgress("doing",null,task.getProgressNote());task.setReviewStatus("rejected");}
             case "pending_change" -> {task.setPendingChange(null);task.setReviewStatus("none");}
             case "pending_delete" -> task.setReviewStatus("none");
             default -> {}
         }
         task.setReviewReason(request.note());task.setReviewedBy(me.getId());task.setLifecycleReviewedAt(Instant.now());
-        logEvent(id,"rejected",me.getId(),request.note());
+        logEvent(id,"pending_done".equals(rs)?"completion_rejected":"rejected",me.getId(),request.note());
         switch(rs) {
-            case "pending_done" -> notifyAssignees(task,me.getId(),"done_rejected","验收被驳回",
+            case "pending_done" -> notifyParticipants(task,me.getId(),"done_rejected","验收被驳回",
                 "你的任务「"+task.getTitle()+"」被驳回："+request.note());
             case "pending_change" -> notifyUser(task.getCreator().getId(),me.getId(),"change_rejected","变更被驳回",
                 "「"+task.getTitle()+"」的修改被驳回："+request.note(),task.getId());
@@ -389,6 +431,7 @@ public class TaskService {
                 "任务「"+task.getTitle()+"」已被删除。");
             tasks.saveAndFlush(task);return;
         }
+        requireLiveReview(task,null);
         task.setReviewStatus("pending_delete");task.setReviewReason(null);
         logEvent(id,"review_requested",me.getId(),"提交删除待上级审核");
         notifyUser(reviewer,me.getId(),"delete_pending","删除待你审核",
@@ -401,7 +444,9 @@ public class TaskService {
         return task;
     }
     private Long completionReviewer(TaskEntity task) {
-        var manager=managerFor(task.getAssignee());return manager==null?null:manager.getId();
+        // Legacy submissions were already marked done and routed through the assignee.
+        var manager=managerFor("done".equals(task.getStatus()) ? task.getAssignee() : task.getCreator());
+        return manager==null?null:manager.getId();
     }
     private Long reviewerFor(TaskEntity task) {
         return switch(task.getReviewStatus()) {
@@ -412,7 +457,6 @@ public class TaskService {
         };
     }
     private void assertReviewer(TaskEntity task,Long meId) {
-        if("pending_done".equals(task.getReviewStatus()) && task.getAssignee().getId().equals(meId) && access.currentUser().getRole()==Role.FOUNDER) return;
         Long reviewer=reviewerFor(task);
         if(reviewer==null) throw new ApiException(403,"当前没有有效审核人，请联系管理员配置直属上级");
         if(!reviewer.equals(meId) && !("pending_delete".equals(task.getReviewStatus()) && access.currentUser().getRole()==Role.FOUNDER))
@@ -479,14 +523,18 @@ public class TaskService {
         return users.findById(applicant.getManagerId()).filter(access::isActiveBusiness).filter(u->validManager(u.getId(),u.getRole(),applicant)).orElseThrow(()->new ApiException(409,"直属上级不可用，请联系管理员"));
     }
     private TaskEntity task(Long id){return tasks.findById(id).filter(t->!t.isDeleted()).orElseThrow(()->new ApiException(404,"任务不存在"));}
+    private void requireLiveReview(TaskEntity task,String payload) {
+        if(expiry.overdue(task,payload,Instant.now()))throw new ApiException(409,"已过截止时间，无法继续审核");
+    }
     private void noPending(TaskEntity task){if(PENDING.contains(task.getReviewStatus()) || keywordReviews.existsByTaskIdAndStatus(task.getId(),"pending"))throw new ApiException(409,"任务已有待审核变更，请先完成审核");}
     private void request(TaskEntity task,UserEntity applicant,String operation,Object payload){
         if(!Set.of("KEYWORD_EDIT","KEYWORD_DELETE","PROGRESS","RESCHEDULE","LABELS").contains(operation)) throw new ApiException(400,"未知任务审核操作");
         noPending(task);var manager=reviewer(applicant);var review=new TaskReview();review.taskId=task.getId();review.applicantId=applicant.getId();review.reviewerId=manager.getId();review.operation=operation;review.baseVersion=task.getVersion();
         try{review.payload=json.writeValueAsString(payload);}catch(Exception e){throw new ApiException(400,"变更内容无效");}
+        requireLiveReview(task,review.payload);
         keywordReviews.saveAndFlush(review);logEvent(task.getId(),"review_requested",applicant.getId(),operationLabel(operation));notifications.send(manager.getId(),"任务待审核",displayName(applicant)+" 提交了"+operationLabel(operation)+"："+task.getTitle(),"task-review",task.getId());
     }
-    private String operationLabel(String operation){return switch(operation){case "CREATE"->"创建任务";case "EDIT"->"编辑任务";case "DELETE"->"删除任务";case "KEYWORD_EDIT"->"修改他人关键词";case "KEYWORD_DELETE"->"删除他人关键词";case "RESCHEDULE"->"任务改期";case "LABELS"->"修改任务标签";default->"更新进度";};}
+    static String operationLabel(String operation){return switch(operation){case "CREATE"->"创建任务";case "EDIT"->"编辑任务";case "DELETE"->"删除任务";case "KEYWORD_EDIT"->"修改他人关键词";case "KEYWORD_DELETE"->"删除他人关键词";case "RESCHEDULE"->"任务改期";case "LABELS"->"修改任务标签";default->"更新进度";};}
     private void participant(TaskEntity task,UserEntity me){
         if(!"approved".equals(task.getApprovalStatus()))throw new ApiException(409,"任务需先获批才能协作制定关键词");
         if(me.getRole()!=Role.FOUNDER && !isParticipant(task,me.getId()))throw new ApiException(403,"仅任务创建人和执行人可协作制定关键词");
@@ -616,6 +664,7 @@ public class TaskService {
         if(!validManager(me.getId(),me.getRole(),applicant))throw new ApiException(409,"直属上级已变化，不能继续审核");
         if(!"pending".equals(review.status))throw new ApiException(409,"审核已处理，请刷新");
         var task=task(review.taskId);
+        requireLiveReview(task,review.payload);
 
         if("approved".equals(decision)){
             try{switch(review.operation){
@@ -642,7 +691,7 @@ public class TaskService {
             }}catch(ApiException e){throw e;}catch(Exception e){throw new ApiException(400,"审核内容无效");}
         }
         tasks.saveAndFlush(task);review.reviewerId=me.getId();review.status=decision;review.decidedAt=java.time.Instant.now();keywordReviews.saveAndFlush(review);
-        logEvent(task.getId(),review.operation.toLowerCase()+"_"+decision,me.getId(),"审核"+decision);
+        logEvent(task.getId(),review.operation.toLowerCase(java.util.Locale.ROOT)+"_"+decision,me.getId(),"审核"+decision);
         String result="approved".equals(decision)?"已批准":"已拒绝";
         notifications.send(review.applicantId,"任务审核"+result,operationLabel(review.operation)+"："+task.getTitle(),"task-review",task.getId());
         if("approved".equals(decision)){

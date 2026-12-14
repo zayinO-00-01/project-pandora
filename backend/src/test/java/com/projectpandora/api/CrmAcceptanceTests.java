@@ -284,6 +284,30 @@ class CrmAcceptanceTests {
         crm(operator, "POST", "/orders/" + orderId + "/uses", Map.of("serviceId", complete(operator, customer, "SHOW")), 409);
     }
 
+    @Test void founderNotifiesOnlyChangedGrantsAndNewParticipants() throws Exception {
+        var founder = user("notify-founder", Role.FOUNDER, null);
+        var first = user("notify-first", Role.STAFF, null);
+        var next = user("notify-next", Role.STAFF, null);
+        long customer = companyFor(founder, "接待通知企业", "19900000091", first, next);
+        var start = LocalDateTime.now(ZONE).withNano(0).plusDays(1);
+        var grant = Map.of("userId", first.getId(), "fields", List.of("name","phone"), "startsAt", start, "endsAt", start.plusHours(2));
+        for (int i=0;i<2;i++) crm(founder,"PUT","/customers/"+customer+"/grants",grant,200);
+        var notices = call(first,"GET","/notifications",null,200).path("items");
+        assertThat(notices.size()).isEqualTo(1);
+        assertThat(notices.get(0).path("type").asText()).isEqualTo("crm-customer-grant");
+        assertThat(notices.get(0).path("referenceId").asLong()).isEqualTo(customer);
+        assertThat(notices.toString()).contains(start.toLocalDate().toString()).doesNotContain("19900000091","接待通知企业");
+        long id = crm(founder,"POST","/services",service(customer,"VISIT",first.getId()),201).path("service").path("id").asLong();
+        assertThat(call(next,"GET","/notifications",null,200).path("items").isEmpty()).isTrue();
+        crm(founder,"PUT","/services/"+id,service(customer,"VISIT",first.getId(),next.getId()),200);
+        assertThat(call(first,"GET","/notifications",null,200).path("items").size()).isEqualTo(2);
+        var assigned=call(next,"GET","/notifications",null,200).path("items").get(0);
+        assertThat(assigned.path("type").asText()).isEqualTo("crm-service-assigned");
+        assertThat(assigned.path("referenceId").asLong()).isEqualTo(id);
+        assertThat(assigned.toString()).doesNotContain("19900000091","接待通知企业","确认活动安排");
+        crm(next,"GET","/services/"+id,null,200);
+    }
+
     @Test void handoverNotifiesNewOwnerButAnOldNotificationDoesNotGrantAccess() throws Exception {
         var owner = user("handover-owner", Role.STAFF, null);
         var recipient = user("handover-recipient", Role.STAFF, null);

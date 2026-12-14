@@ -5,6 +5,10 @@ import static java.nio.charset.StandardCharsets.US_ASCII;
 
 import com.projectpandora.api.business.BusinessController;
 import com.projectpandora.api.security.UserPrincipal;
+import com.projectpandora.api.task.CreateTaskRequest;
+import com.projectpandora.api.task.ReviewRequest;
+import com.projectpandora.api.task.TaskApprovalRequest;
+import com.projectpandora.api.task.TaskService;
 import com.projectpandora.api.user.Role;
 import com.projectpandora.api.user.UserEntity;
 import com.projectpandora.api.user.UserRepository;
@@ -40,6 +44,8 @@ public class CrmDemoSeed {
         new Scenario("OTHER", "会员回访", "回访体验，记录后续活动偏好。"));
     private static final List<String> PRODUCTS = List.of("MEMBERSHIP", "ANNUAL_CARD", "GENERAL");
 
+    private static final String RECEPTION_SOURCE = "pandora-reception-examples-v1";
+    private final TaskService tasks;
     private final CrmStore db;
     private final UserRepository users;
     private final CrmAccess access;
@@ -48,8 +54,9 @@ public class CrmDemoSeed {
     private final CrmContracts contracts;
     private final BusinessController business;
 
-    CrmDemoSeed(CrmStore db, UserRepository users, CrmAccess access, CrmWorkspace work,
+    CrmDemoSeed(TaskService tasks, CrmStore db, UserRepository users, CrmAccess access, CrmWorkspace work,
                 CrmCommerce commerce, CrmContracts contracts, BusinessController business) {
+        this.tasks = tasks;
         this.db = db;
         this.users = users;
         this.access = access;
@@ -73,6 +80,11 @@ public class CrmDemoSeed {
 
     @Transactional
     public String load(Accounts input) {
+        return load(input, false);
+    }
+
+    @Transactional
+    public String load(Accounts input, boolean examples) {
         db.lock();
         var admin = account(input.admin(), true);
         var ops = account(input.operations(), false);
@@ -81,12 +93,26 @@ public class CrmDemoSeed {
         var staff = List.of(ops, finance, hr);
         if (staff.stream().map(UserEntity::getId).distinct().count() != staff.size())
             throw new IllegalArgumentException("运营、财务和行政须使用三个不同账号");
-        if (db.number("SELECT COUNT(*) FROM crm_audit WHERE event_type='DEMO_DATA' AND detail=?", SOURCE) != 0)
+        boolean seeded = imported(SOURCE);
+        if (seeded && (!examples || imported(RECEPTION_SOURCE)))
             return "二期演示数据已导入，本次新增 0 条。";
         var founders = users.findAll().stream().filter(u -> !u.isDisabled() && u.getRole() == Role.FOUNDER).toList();
         if (founders.size() != 1) throw new IllegalArgumentException("导入演示数据需要一个启用的创始人账号");
         var founder = founders.get(0);
 
+        String result = seeded ? "基础演示数据已存在。" : loadBase(admin, founder, ops, finance, hr, staff);
+        if (!examples) return result;
+        receptionExamples(founder, staff);
+        db.audit(admin.getId(), "DEMO_DATA", RECEPTION_SOURCE);
+        return result + " 新增 60 条接待活动、120 条关联任务。";
+    }
+
+    private boolean imported(String source) {
+        return db.number("SELECT COUNT(*) FROM crm_audit WHERE event_type='DEMO_DATA' AND detail=?", source) != 0;
+    }
+
+    private String loadBase(UserEntity admin, UserEntity founder, UserEntity ops, UserEntity finance,
+                            UserEntity hr, List<UserEntity> staff) {
         as(admin, () -> {
             grant(ops, CrmAccess.IMPORT, CrmAccess.CARD, CrmAccess.SERVICE);
             grant(finance, CrmAccess.FINANCE);
@@ -158,6 +184,61 @@ public class CrmDemoSeed {
         seedStaff(staff, hr, day);
         db.audit(admin.getId(), "DEMO_DATA", SOURCE);
         return "已导入二期演示数据：18 个客户、36 条服务、24 笔订单、9 条独立活动和 3 份合同。";
+    }
+
+    private record Plan(String prepare, String followUp, String evidence, int hour) {}
+    private static final Map<String,Plan> PLANS = Map.of(
+        "VISIT", new Plan("核对来访名单和车辆", "归档参访问题清单", "到访人数、车牌登记结果和讲解人确认记录", 9),
+        "BANQUET", new Plan("复核餐忌及座次", "核对晚宴结算单", "最终菜单、桌次图及特殊餐食安排", 18),
+        "SALON", new Plan("确认嘉宾发言顺序", "发送沙龙纪要", "主持稿、签到二维码及嘉宾确认记录", 14),
+        "SHOW", new Plan("复核座位及取票方式", "登记到场核销结果", "票区、座位号及取票窗口信息", 19),
+        "OTHER", new Plan("整理会员权益使用情况", "记录回访意见", "待核实权益、回访渠道和沟通结果", 11)
+    );
+
+    private void receptionExamples(UserEntity founder, List<UserEntity> staff) {
+        var day = today();
+        var zone = java.time.ZoneId.of(ZONE);
+        for (int i = 0; i < 60; i++) {
+            var actor = staff.get(i % staff.size());
+            var partner = staff.get((i + 1) % staff.size());
+            var manager = users.findById(Objects.requireNonNull(actor.getManagerId(), "演示员工须有直属上级")).orElseThrow();
+            int index = i % PEOPLE.size();
+            long customer = db.number("SELECT customer_id FROM crm_shop_members WHERE source_code=? AND member_number=?",
+                SOURCE, "member-" + (index + 1));
+            var scene = SCENARIOS.get(i % SCENARIOS.size());
+            var plan = PLANS.get(scene.kind());
+            int batch = i / SCENARIOS.size();
+            boolean completed = batch < 3;
+            boolean cancelled = batch == 3;
+            var date = day.plusDays(batch - 4L);
+            var at = date.atTime(plan.hour(), (index % 3) * 15);
+            String subject = PEOPLE.get(index) + " · " + scene.title();
+            long serviceId = as(actor, () -> work.saveService(null, new CrmWorkspace.ServiceInput(customer,
+                scene.kind(), at, PREFIX + subject + "。 " + scene.details(), Set.of(partner.getId()))).service().id());
+            if (completed || cancelled) {
+                as(actor, () -> work.status(serviceId, new CrmWorkspace.ChangeStatus(
+                    completed ? "COMPLETED" : "CANCELLED", completed ? at : null)));
+            }
+            var start = date.minusDays(2).atStartOfDay(zone).toInstant();
+            var due = (date.isBefore(day) ? day : date).plusDays(1).atTime(18,0).atZone(zone).toInstant();
+            var preparation = cancelled ? "释放预留资源" : plan.prepare();
+            long prep = as(actor, () -> tasks.create(new CreateTaskRequest(PREFIX + preparation + " · " + subject,
+                cancelled ? "逐项取消场地及接待预订，记录退款进度。" : scene.details() + "请提交" + plan.evidence() + "。", "high", actor.getId(), due, null, start, null, null))).id();
+            as(manager, () -> tasks.review(prep, new TaskApprovalRequest("approved", "接待计划已确认")));
+            if (completed || batch == 4 || batch == 5) {
+                as(actor, () -> tasks.requestCompletion(prep));
+                if (completed) as(manager, () -> tasks.approve(prep, new ReviewRequest("已核对" + plan.evidence() + "。")));
+                if (batch == 5) as(manager, () -> tasks.reject(prep, new ReviewRequest("请补充" + plan.evidence() + "。")));
+            }
+            var follow = cancelled ? "确认改约意向" : plan.followUp();
+            long followId = as(founder, () -> tasks.create(new CreateTaskRequest(PREFIX + follow + " · " + subject,
+                cancelled ? "客户已取消，联系对方确认两个可选日期，未确认前不要重新预订。" :
+                "与接待同事复核现场情况，提交" + plan.evidence() + "，注明遗留事项及跟进人。",
+                completed ? "high" : "normal", actor.getId(), due.plusSeconds(86400), null,
+                at.atZone(zone).toInstant(), null, null))).id();
+            as(actor, () -> work.linkTask(serviceId, prep));
+            as(actor, () -> work.linkTask(serviceId, followId));
+        }
     }
 
     private UserEntity account(String name, boolean admin) {

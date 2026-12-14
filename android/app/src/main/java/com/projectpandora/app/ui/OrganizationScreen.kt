@@ -26,7 +26,7 @@ import com.projectpandora.app.data.*
     val enabled=!state.saving && !state.organizationLoading
     val member=state.member
     BackHandler(enabled=member!=null && !state.saving) {model.loadOrganization()}
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp).background(MaterialTheme.colorScheme.surface,MaterialTheme.shapes.medium).panelOutline().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=32.dp)) {
+    LazyColumn(Modifier.fillMaxSize().then(windowMotion(section to member?.id)).padding(horizontal=16.dp).background(MaterialTheme.colorScheme.surface,MaterialTheme.shapes.medium).panelOutline().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=32.dp)) {
         item {SmallBackButton(onClick={if(member!=null)model.loadOrganization() else model.backFromWorkspace()},enabled=!state.saving)}
         if(state.organizationLoading)item {LinearProgressIndicator(Modifier.fillMaxWidth())}
         state.organizationError?.let {item {Hint(it,true,onRetry={if(member!=null)model.openMember(member) else model.loadOrganization()},retryEnabled=enabled)}}

@@ -113,8 +113,8 @@ import androidx.compose.ui.semantics.contentDescription
     var more by remember {mutableStateOf(false)}
     BackHandler {if(!state.saving)model.closeLogEditor()}
     if(discard)AlertDialog(modifier=Modifier.panelOutline(MaterialTheme.shapes.extraLarge),containerColor=MaterialTheme.colorScheme.surface,onDismissRequest={discard=false},title={Text("放弃这次修改？")},text={Text("未保存内容会被清除，服务器里的日志不会改变。")},confirmButton={ControlTextButton(onClick={discard=false;model.discardEditor()}) {Text("放弃修改")}},dismissButton={ControlTextButton(onClick={discard=false}) {Text("继续编辑")}})
-    Column(Modifier.fillMaxSize().imePadding().padding(horizontal=20.dp)) {
-        Row(Modifier.fillMaxWidth().inkReadingSurface().padding(vertical=8.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Row(Modifier.fillMaxWidth().inkReadingSurface().padding(horizontal=20.dp,vertical=8.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             SmallBackButton(onClick=model::closeLogEditor,enabled=!state.saving)
             Text(if(readOnly)"查看工作日志" else if(editor.logId==null)"新建工作日志" else "编辑工作日志",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
             Box {
@@ -124,7 +124,7 @@ import androidx.compose.ui.semantics.contentDescription
                 }
             }
         }
-        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=20.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(16.dp,androidx.compose.ui.Alignment.CenterVertically),contentPadding=PaddingValues(20.dp)) {
 
             when(editorState) {
                 "expired"->item {Hint("已超过创建后 24 小时，只能查看。")}
@@ -147,7 +147,7 @@ import androidx.compose.ui.semantics.contentDescription
             item {LogDayButton(editor.date,editor.endDate,!state.saving && !readOnly && editor.logId==null,state.logs) {model.changeEditor(date=it)}}
             if(editor.logId==null && editor.date!=today().toString())item {Hint("每天仅一篇，草稿也占用当天名额；创建后 24 小时内可修改，保存后日期固定。")}
             state.workspaceError?.let {item {Hint("标签读取失败：$it",true)}}
-            item {OutlinedTextField(value=editor.content,onValueChange={if(it.length<=5000)model.changeEditor(content=it)},readOnly=readOnly,label={Text(if(editorState=="changed")"本机内容" else "工作记录")},placeholder={Text("今天完成了什么？遇到哪些问题？下一步准备做什么？")},enabled=!state.saving,modifier=Modifier.fillMaxWidth().heightIn(min=200.dp),minLines=6,supportingText={Text(modifier=Modifier.inkReadingSurface(),text="${editor.content.length} / 5000")},colors=inkFieldColors())}
+            item {OutlinedTextField(value=editor.content,onValueChange={if(it.length<=5000)model.changeEditor(content=it)},readOnly=readOnly,label={Text(if(editorState=="changed")"本机内容" else "工作记录")},placeholder={Text("今天完成了什么？遇到哪些问题？下一步准备做什么？")},enabled=!state.saving,modifier=Modifier.fillMaxWidth().heightIn(min=270.dp),minLines=6,supportingText={Text(modifier=Modifier.inkReadingSurface(),text="${editor.content.length} / 5000")},colors=inkFieldColors())}
             if(!readOnly && state.developmentPreview)item {key(state.session?.userId,editor.logId,editor.date) {BusinessLogAssociation()}}
             if(!readOnly)state.labelError?.let {item {Hint(it,true,onRetry=model::loadWorkspaceExtras)}}
             if(!readOnly)item {
@@ -157,12 +157,14 @@ import androidx.compose.ui.semantics.contentDescription
             }
 
             state.editorError?.let {item {Hint(it,true)}}
-        }
-        val submitted=editor.status=="submitted" || source?.status=="submitted"
-        Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp,androidx.compose.ui.Alignment.End)) {
-            if(!readOnly) {
-                if(!submitted)ControlOutlinedButton(onClick={model.save("draft")},enabled=!state.saving,contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp)) {LogActionLabel("存草稿")}
-                ControlButton(onClick={model.save("submitted")},enabled=!state.saving && !state.checkingIntegrity,contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp)) {LogActionLabel(if(state.saving)"保存中…" else if(submitted)"保存修改" else "提交日志")}
+            item {
+                val submitted=editor.status=="submitted" || source?.status=="submitted"
+                Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp,androidx.compose.ui.Alignment.End)) {
+                    if(!readOnly) {
+                        if(!submitted)ControlTextButton(onClick={model.save("draft")},enabled=!state.saving,contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp)) {LogActionLabel("存草稿")}
+                        ControlButton(onClick={model.save("submitted")},enabled=!state.saving && !state.checkingIntegrity,contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp)) {LogActionLabel(if(state.saving)"保存中…" else if(submitted)"保存修改" else "提交日志")}
+                    }
+                }
             }
         }
     }

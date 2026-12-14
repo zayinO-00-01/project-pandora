@@ -104,7 +104,7 @@ internal fun toggleLabelSelection(ids: List<Long>,id: Long): List<Long> =
     var pending by remember {mutableStateOf<List<Long>>(emptyList())}
     var query by remember {mutableStateOf("")}
     val configuration=LocalConfiguration.current
-    val tileHeight=64.dp*maxOf(1f,configuration.fontScale)
+    val tileHeight=48.dp*maxOf(1f,configuration.fontScale)
     val sheetMaxHeight=configuration.screenHeightDp.dp*.85f
     fun resolved(ids: List<Long>)=resolveSelectedLabels(labels,historical,ids)
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -123,51 +123,33 @@ internal fun toggleLabelSelection(ids: List<Long>,id: Long): List<Long> =
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("选择标签",style=MaterialTheme.typography.titleLarge)
-                    Text("可多选 · 最多12个",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("已选 ${pending.size} 个 · 最多 12 个",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick={open=false},modifier=Modifier.semantics {contentDescription="关闭标签选择"}) {Text("×",style=MaterialTheme.typography.titleLarge)}
             }
             OutlinedTextField(value=query,onValueChange={query=it},placeholder={Text("搜索标签")},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.small,colors=OutlinedTextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface,unfocusedContainerColor=MaterialTheme.colorScheme.surface,disabledContainerColor=MaterialTheme.colorScheme.surface,unfocusedBorderColor=MaterialTheme.colorScheme.onSurface.copy(alpha=.25f),focusedBorderColor=MaterialTheme.colorScheme.secondary))
-            val visible=labels.distinctBy {it.id}.filter {it.active && it.name.contains(query.trim(),true)}
+            val visible=(labels.filter {it.active}+resolved(pending)).distinctBy {it.id}.filter {it.name.contains(query.trim(),true)}
             if(visible.isEmpty())Text(if(labels.isEmpty())"暂无可选标签，请由创始人维护。" else "未找到匹配标签",style=MaterialTheme.typography.bodySmall)
-            val rows=((visible.size+2)/3).coerceAtLeast(1)
-            LazyVerticalGrid(columns=GridCells.Fixed(3),modifier=Modifier.weight(1f,fill=false).heightIn(max=tileHeight*rows+8.dp*rows),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(vertical=4.dp)) {
+            LazyVerticalGrid(columns=GridCells.Adaptive(58.dp),modifier=Modifier.weight(1f,fill=false),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(6.dp),contentPadding=PaddingValues(vertical=4.dp)) {
                 items(visible,key={it.id}) {label->
                     val chosen=label.id in pending
                     val canToggle=enabled && (chosen || pending.size<12)
-                    Surface(shape=MaterialTheme.shapes.medium,
-                        color=if(chosen)MaterialTheme.colorScheme.secondary.copy(alpha=.08f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
-                        border=BorderStroke(if(chosen)2.dp else 1.dp,if(chosen)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface.copy(alpha=.15f)),
+                    Surface(color=Color.Transparent,
                         modifier=Modifier.toggleable(value=chosen,enabled=canToggle,role=Role.Checkbox,onValueChange={pending=toggleLabelSelection(pending,label.id)})) {
                         Box(Modifier.fillMaxWidth().height(tileHeight),contentAlignment=Alignment.Center) {
-                            Surface(color=labelColor(label),shape=MaterialTheme.shapes.small,modifier=Modifier.padding(horizontal=12.dp,vertical=14.dp)) {
-                                Text(label.name,color=labelTextColor(label),style=MaterialTheme.typography.labelMedium,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=6.dp,vertical=4.dp))
+                            Surface(color=labelColor(label),shape=MaterialTheme.shapes.small,modifier=Modifier.widthIn(min=54.dp)) {
+                                Text(label.name,color=labelTextColor(label),style=MaterialTheme.typography.labelMedium,maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.padding(6.dp))
                             }
                             if(chosen)Surface(color=MaterialTheme.colorScheme.secondary,contentColor=MaterialTheme.colorScheme.onSecondary,shape=CircleShape,
-                                modifier=Modifier.align(Alignment.TopEnd).padding(4.dp).size(14.dp)) {
+                                modifier=Modifier.align(Alignment.TopEnd).size(16.dp)) {
                                 Box(contentAlignment=Alignment.Center) {Text("✓",style=MaterialTheme.typography.labelSmall.copy(fontSize=10.sp))}
                             }
                         }
                     }
                 }
             }
-            HorizontalDivider(color=MaterialTheme.colorScheme.onSurface.copy(alpha=.12f))
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Text("已选 ${pending.size} 个",style=MaterialTheme.typography.titleSmall,modifier=Modifier.weight(1f))
-                ControlTextButton(onClick={pending=emptyList()},enabled=enabled && pending.isNotEmpty()) {Text("清空")}
-            }
-            if(pending.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                resolved(pending).forEach {label->
-                    Surface(onClick={pending=pending-label.id},enabled=enabled,color=labelColor(label),contentColor=labelTextColor(label),shape=MaterialTheme.shapes.small,
-                        modifier=Modifier.semantics {contentDescription="移除${label.name}"}) {
-                        Row(Modifier.heightIn(min=48.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            Text(label.name,style=MaterialTheme.typography.labelMedium);Text("×")
-                        }
-                    }
-                }
-            }
             Row(Modifier.fillMaxWidth().padding(bottom=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                ControlTextButton(onClick={open=false}) {Text("取消")}
+                ControlTextButton(onClick={pending=emptyList()},enabled=enabled && pending.isNotEmpty()) {Text("清空选择")}
                 Spacer(Modifier.weight(1f))
                 Button(onClick={feedback();onChange(pending);open=false},enabled=enabled,modifier=Modifier.heightIn(min=48.dp),shape=MaterialTheme.shapes.small,colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.secondary,contentColor=MaterialTheme.colorScheme.onSecondary)) {Text("完成（${pending.size}）")}
             }

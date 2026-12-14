@@ -11,6 +11,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Seed-account workflow helpers: tests opt in when they need an effective task. */
 final class TaskPolicyTestSupport {
     private TaskPolicyTestSupport() {}
+    static void start(com.projectpandora.api.task.TaskRepository tasks,long id) {
+        var task=tasks.findById(id).orElseThrow();
+        org.springframework.test.util.ReflectionTestUtils.setField(task,"startAt",java.time.Instant.now().minusSeconds(60));
+        tasks.saveAndFlush(task);
+    }
     static String token(MockMvc mvc,ObjectMapper json,String username) throws Exception {
         var response=mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
             .content(json.writeValueAsString(Map.of("username",username,"password","demo1234"))))

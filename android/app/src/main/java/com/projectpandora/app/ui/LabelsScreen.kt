@@ -30,6 +30,7 @@ internal val labelPalette=listOf(
     "#79B6A5","#DBA36E","#7DA4D4","#AD8CC3","#D78C8C","#D4B64F",
     "#285A59","#435473","#71624E","#6B537C","#964F62","#4E6D50")
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable fun LabelsScreen(state: AppState,model: PandoraViewModel) {
     var editor by remember {mutableStateOf(false)}
     var editing by remember {mutableStateOf<WorkLabel?>(null)}
@@ -46,7 +47,7 @@ internal val labelPalette=listOf(
     if(disabling && editing!=null)AlertDialog(onDismissRequest={if(!state.saving)disabling=false},title={Text("删除标签？")},
         text={Text("任务和日志中的此标签也会移除，记录本身保留。")},confirmButton={ControlTextButton(onClick={model.archiveLabel(editing!!.id)},enabled=!state.saving) {Text("删除")}},
         dismissButton={ControlTextButton(onClick={disabling=false},enabled=!state.saving) {Text("取消")}})
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+    @Composable fun Header() {
         Row(Modifier.fillMaxWidth().inkReadingSurface(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             SmallBackButton(onClick={if(editor)editor=false else model.screen("profile")},enabled=!state.saving)
             Text(if(!editor)"品牌标签" else if(editing==null)"新建标签" else "编辑标签",style=MaterialTheme.typography.titleLarge,modifier=Modifier.inkReadingSurface().weight(1f))
@@ -56,11 +57,18 @@ internal val labelPalette=listOf(
             if(founder && editor)ControlButton(onClick={model.saveLabel(editing?.id,name.trim(),color)},
                 enabled=!state.saving && !state.developmentPreview && name.isNotBlank() && Regex("#[0-9a-fA-F]{6}").matches(color)) {Text(if(editing==null)"创建" else "保存")}
         }
+    }
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        if(!editor) Header()
         if(state.developmentPreview)Text("示例标签 · 真实标签由创始人维护",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())
         state.labelError?.let {Hint(it,true,onRetry=model::loadWorkspaceExtras)}
         state.workspaceError?.let {Hint(it,true)}
         if(state.saving)LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(editor && founder)LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(18.dp),contentPadding=PaddingValues(bottom=32.dp)) {
+        if(editor && founder) ModalBottomSheet(onDismissRequest={if(!state.saving)editor=false}) {
+            Column(Modifier.fillMaxWidth().padding(horizontal=20.dp)) {
+                Header()
+                state.labelError?.let {Hint(it,true)}
+                LazyColumn(Modifier.weight(1f,fill=false),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=32.dp)) {
             editing?.let {label->item {Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 Text("原标签",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface());LabelBadge(label)
             }}}
@@ -87,20 +95,22 @@ internal val labelPalette=listOf(
                 LabelBadge(WorkLabel(0,name.trim().ifBlank {"新标签"},color))
             }}
             if(editing!=null)item {ControlTextButton(onClick={disabling=true},enabled=!state.saving && !state.developmentPreview) {Text("删除标签",color=MaterialTheme.colorScheme.error)}}
-        } else {
+                }
+            }
+        }
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(value=query,onValueChange={query=it},placeholder={Text("搜索标签")},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.small,colors=OutlinedTextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface,unfocusedContainerColor=MaterialTheme.colorScheme.surface,disabledContainerColor=MaterialTheme.colorScheme.surface,unfocusedBorderColor=MaterialTheme.colorScheme.onSurface.copy(alpha=.2f),focusedBorderColor=MaterialTheme.colorScheme.secondary))
             val visible=state.labels.filter {it.name.contains(query.trim(),true)}
             Text(if(query.isBlank())"共 ${state.labels.size} 个标签" else "找到 ${visible.size} 个标签",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())
             if(visible.isEmpty())Text(if(state.labels.isEmpty())"暂无标签" else "未找到匹配标签",style=MaterialTheme.typography.bodyMedium,modifier=Modifier.inkReadingSurface())
-            LazyVerticalGrid(columns=GridCells.Fixed(3),modifier=Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=28.dp)) {
+            if(founder && visible.isNotEmpty())Text("点击标签即可编辑名称和颜色",style=MaterialTheme.typography.bodySmall)
+            LazyVerticalGrid(columns=GridCells.Adaptive(58.dp),modifier=Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(6.dp),contentPadding=PaddingValues(bottom=28.dp)) {
                 items(visible,key={it.id}) {label->
-                    Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,border=BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.12f))) {
-                        Column(Modifier.padding(horizontal=8.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            Surface(color=labelColor(label),shape=MaterialTheme.shapes.small,modifier=Modifier.fillMaxWidth()) {
-                                Text(label.name,color=labelTextColor(label),style=MaterialTheme.typography.labelMedium,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(6.dp))
-                            }
-                            if(founder)ControlTextButton(onClick={open(label)},enabled=!state.saving,contentPadding=PaddingValues(0.dp),modifier=Modifier.align(Alignment.End)) {
-                                Icon(painterResource(R.drawable.console_log),null,modifier=Modifier.size(14.dp));Spacer(Modifier.width(4.dp));Text("编辑",style=MaterialTheme.typography.labelSmall)
+                    Surface(onClick={open(label)},enabled=founder && !state.saving,color=androidx.compose.ui.graphics.Color.Transparent) {
+                        Box(Modifier.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
+                            Surface(color=labelColor(label),shape=MaterialTheme.shapes.small) {
+                                Text(label.name,color=labelTextColor(label),style=MaterialTheme.typography.labelMedium,maxLines=2,overflow=TextOverflow.Ellipsis,
+                                    textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.widthIn(min=54.dp).padding(horizontal=6.dp,vertical=6.dp))
                             }
                         }
                     }

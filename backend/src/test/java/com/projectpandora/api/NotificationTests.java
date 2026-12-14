@@ -71,20 +71,23 @@ class NotificationTests {
         assertThat(list.get("unreadCount").asLong()).isGreaterThanOrEqualTo(1);
     }
 
-    @Test void completionNotifiesCurrentManagerThenGenericDecisionNotifiesApplicant() throws Exception {
+    @Test void completionNotifiesCreatorManagerAndDecisionNotifiesParticipants() throws Exception {
         var team = login("team_lead"); var staff = login("staff");
         long id = create(team, staff.get("userId").asLong(), "验收通知任务").get("id").asLong();
-        progress(staff, id, "done", 100, "完成");
-        assertThat(hasType(notifications(team), "task-review")).isTrue();
-        assertThat(notifications(team).toString()).contains("任务待审核");
-        TaskPolicyTestSupport.decide(mvc,json,id,"team_lead","approved");
-        assertThat(notifications(staff).toString()).contains("任务审核已批准");
+        TaskPolicyTestSupport.start(tasks,id);
+        mvc.perform(post("/api/v1/tasks/"+id+"/complete").header("Authorization",token(team))).andExpect(status().isOk());
+        var leader=login("leader");
+        assertThat(hasType(notifications(leader),"done_pending")).isTrue();
+        assertThat(notifications(leader).toString()).contains("验收通知任务」任务已完成，请审核");
+        review(leader,id,"approve","通过");
+        assertThat(hasType(notifications(team),"done_approved")).isTrue();
+        assertThat(hasType(notifications(staff),"done_approved")).isTrue();
     }
 
     @Test void genericRejectionNotifiesApplicantAndPreservesEffectiveState() throws Exception {
         var team = login("team_lead"); var staff = login("staff");
         long id = create(team, staff.get("userId").asLong(), "驳回通知任务").get("id").asLong();
-        progress(staff, id, "done", null, "完成");
+        progress(staff, id, "doing", 80, "进度");
         TaskPolicyTestSupport.decide(mvc,json,id,"team_lead","rejected");
         var list = notifications(staff);
         assertThat(hasType(list, "task-review")).isTrue();

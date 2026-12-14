@@ -1,6 +1,5 @@
 package com.projectpandora.app.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
@@ -31,32 +30,34 @@ internal fun CompanyScreen(
     val feedback = LocalControlFeedback.current
     val sections = rememberSaveableStateHolder()
     var personalWork by rememberSaveable { mutableStateOf(false) }
-    var standaloneActivities by rememberSaveable { mutableStateOf(false) }
-    var businessTab by rememberSaveable { mutableIntStateOf(0) }
+    var serviceId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var businessTab by rememberSaveable { mutableIntStateOf(-1) }
     Column(Modifier.fillMaxSize()) {
         BusinessNavigation(section) { next ->
-            if (next != section) {
+            if (next != section || next==COMPANY_CRM) {
                 feedback()
                 personalWork = false
-                standaloneActivities = false
+                serviceId=null
+                businessTab = -1
                 onTabChange(next)
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().then(windowMotion(Triple(section,businessTab,personalWork)))) {
             when (section) {
-                COMPANY_CRM -> sections.SaveableStateProvider(
-                    if (standaloneActivities) "standalone-activities" else if (personalWork) "my-work" else "business"
-                ) {
-                    if (standaloneActivities) {
-                        BackHandler { standaloneActivities = false }
-                        Column(Modifier.fillMaxSize()) {
-                            BusinessSubTabs(1) {index->if(index!=1){sections.removeState("business");businessTab=if(index==2)1 else 0;standaloneActivities=false;personalWork=false}}
-                            Box(Modifier.weight(1f)){StandaloneBusinessScreen(state, onRefreshChanged, onExit = { standaloneActivities = false })}
-                        }
-                    } else {
-                        CompanyBusinessScreen(state, model, initialTab=businessTab, initialEmployeeId = session.userId.takeIf { personalWork },
-                            onRefreshChanged = onRefreshChanged,
-                            onOpenStandaloneActivities = if (personalWork) null else ({ standaloneActivities = true }))
+                COMPANY_CRM -> if(businessTab<0 && !personalWork) {
+                    sections.SaveableStateProvider("activity-home") {
+                        StandaloneBusinessScreen(state,onRefreshChanged,onService={serviceId=it;businessTab=1}) { businessTab=it }
+                    }
+                } else {
+                    key(personalWork,businessTab) {
+                        CompanyBusinessScreen(state,model,initialTab=businessTab, initialServiceId=serviceId,
+                            initialEmployeeId=session.userId.takeIf { personalWork },
+                            onRefreshChanged=onRefreshChanged,onExit={
+                                if(personalWork)onTabChange(COMPANY_HR)
+                                personalWork=false
+                                serviceId=null
+                                businessTab=-1
+                            })
                     }
                 }
                 COMPANY_HR -> sections.SaveableStateProvider("employees") {
@@ -84,9 +85,7 @@ internal fun CompanyScreen(
                         item {
                             Text("我的工作", style = MaterialTheme.typography.titleMedium, modifier = Modifier.inkReadingSurface())
                             PersonnelTile("我的业务记录", "负责或参与的服务与活动", R.drawable.console_duties, Modifier.fillMaxWidth()) {
-                                sections.removeState("my-work")
-                                personalWork = true
-                                standaloneActivities = false
+                                personalWork=true
                                 onTabChange(COMPANY_CRM)
                             }
                         }
@@ -94,14 +93,6 @@ internal fun CompanyScreen(
                 }
                 else -> sections.SaveableStateProvider("calendar") { CalendarScreen(state, model) }
             }
-        }
-    }
-}
-
-@Composable internal fun BusinessSubTabs(selected: Int,onSelect: (Int)->Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
-        listOf("客户","独立活动","业务记录").forEachIndexed {index,label->
-            androidx.compose.material3.OutlinedButton(onClick={onSelect(index)},modifier=Modifier.weight(1f),colors=androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor=if(index==selected)MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)) {Text(label)}
         }
     }
 }

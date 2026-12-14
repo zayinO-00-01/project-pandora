@@ -5,6 +5,16 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
 class TaskNotesAndNotificationsTest {
+ @Test fun crmNoticesOpenTheReferencedRecordOnly() {
+  val grant=AppNotification(1,"crm-customer-grant","","",null,false,"",42)
+  assertTrue(grant.isCrmNotice())
+  assertTrue(grant.copy(type="crm-service-assigned").isCrmNotice())
+  assertFalse(grant.copy(type="task").isCrmNotice())
+  assertEquals(NotificationDestination("crm-customer",referenceId=42),notificationDestination(grant))
+  assertEquals(NotificationDestination("crm-service",referenceId=42),notificationDestination(grant.copy(type="crm-service-assigned")))
+  assertEquals(NotificationDestination("inbox"),notificationDestination(grant.copy(referenceId=null)))
+  assertEquals(NotificationDestination("inbox"),notificationDestination(grant.copy(type="crm-service-assigned",referenceId=-1)))
+ }
  @Test fun taskNoteContractAndClearing() { MockWebServer().use { s ->
   s.enqueue(MockResponse().setBody("""{"taskId":42,"content":"","updatedAt":null}"""))
   s.enqueue(MockResponse().setBody("""{"taskId":42,"content":"私密","updatedAt":"now"}"""))

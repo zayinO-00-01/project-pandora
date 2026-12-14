@@ -212,6 +212,13 @@ class ApiClient(address: String) {
     }
     fun panels(session: Session): PanelMap = request("/panels/map","GET",null,session,PanelMap::class.java)
     fun taskReviews(session: Session): List<DispatchTask> = request("/tasks/reviews","GET",null,session,object:TypeToken<List<DispatchTask>>(){}.type)
+    fun requestCompletion(session: Session,id: Long): DispatchTask {
+        require(id>0) {"无效的任务编号"}
+        val result: DispatchTask=request("/tasks/$id/complete","POST",emptyMap<String,String>(),session,DispatchTask::class.java)
+        if(result.id!=id || result.reviewStatus!="pending_done" || result.status=="done")
+            throw ApiException(502,"完成申请响应不一致，请刷新确认")
+        return result
+    }
     fun approveTask(session: Session, id: Long, note: String): DispatchTask {
         require(id>0) {"无效的任务编号"}
         return request("/tasks/$id/approve","POST",mapOf("note" to note),session,DispatchTask::class.java)

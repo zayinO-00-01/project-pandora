@@ -78,6 +78,11 @@ public class TaskController {
     public TaskResponse reschedule(@PathVariable Long id, @Valid @RequestBody TaskService.ScheduleChange request) {
         return tasks.reschedule(id, request);
     }
+    @PostMapping("/{id}/complete")
+    public TaskResponse complete(@PathVariable Long id) {
+        return tasks.requestCompletion(id);
+    }
+
     @PostMapping("/{id}/approve")
     public TaskResponse approve(@PathVariable Long id, @RequestBody(required=false) ReviewRequest request) {
         return tasks.approve(id, request);

@@ -59,8 +59,8 @@ import com.projectpandora.app.data.*
     }
 }
 
-@Composable private fun ArchiveField(label: String,value: String?) {
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+@Composable internal fun ArchiveField(label: String,value: String?,modifier:Modifier=Modifier) {
+    Row(modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Text(label,modifier=Modifier.width(90.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value?.takeIf {it.isNotBlank()} ?: "未填写",modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
     }

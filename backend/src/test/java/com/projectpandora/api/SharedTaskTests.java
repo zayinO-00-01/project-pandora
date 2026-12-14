@@ -50,10 +50,10 @@ class SharedTaskTests {
             .andExpect(jsonPath("$.content").value(""));
 
         mvc.perform(put(path+"/progress").header("Authorization",token("team_lead")).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"status\":\"done\",\"progressNote\":\"shared\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("todo"));
+            .content("{\"status\":\"doing\",\"progressNote\":\"shared\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("todo"));
         TaskPolicyTestSupport.decide(mvc,json,id,"leader","approved");
         mvc.perform(get(path).header("Authorization",token("staff"))).andExpect(status().isOk())
-            .andExpect(jsonPath("$.status").value("done")).andExpect(jsonPath("$.progressNote").value("shared"));
+            .andExpect(jsonPath("$.status").value("doing")).andExpect(jsonPath("$.progressNote").value("shared"));
 
         var deadline = Instant.now().plusSeconds(172800).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString();
         mvc.perform(put(path+"/due-date").header("Authorization",token("team_lead")).contentType(MediaType.APPLICATION_JSON)

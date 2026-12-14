@@ -75,9 +75,10 @@ import java.time.LocalDate
     }
     fun back() {if(logId!=null)logId=null else if(selectedId!=null)selectedId=null else if(section!="home")section="home" else model.screen("day")}
     BackHandler(onBack=::back)
+    val motion=windowMotion(Triple(section,selectedId,logId))
     if(logId!=null && selected!=null) {
         val log=state.memberLogs.firstOrNull {state.member?.id==selected.id && it.id==logId && it.status=="submitted"}
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
+        LazyColumn(Modifier.fillMaxSize().then(motion).padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
             item {SmallBackButton(onClick=::back)}
             item {ScreenHeading("日志详情",selected.displayName ?: selected.username)}
             if(log!=null)item {Column(Modifier.fillMaxWidth().inkReadingSurface().padding(10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -90,7 +91,7 @@ import java.time.LocalDate
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp),state=listState,verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
+    LazyColumn(Modifier.fillMaxSize().then(motion).padding(horizontal=20.dp),state=listState,verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
         item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             SmallBackButton(onClick=::back)
 

@@ -1,6 +1,13 @@
 package com.projectpandora.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.painterResource
+import com.projectpandora.app.R
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -26,7 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal val crmServiceKinds = linkedMapOf("VISIT" to "企业参访", "BANQUET" to "私宴", "SALON" to "沙龙", "SHOW" to "演出观演", "OTHER" to "其他服务")
-private val serviceStatuses = linkedMapOf("" to "全部", "PENDING" to "待服务", "COMPLETED" to "已完成", "CANCELLED" to "已取消")
+internal val serviceStatuses = linkedMapOf("" to "全部", "PENDING" to "待服务", "COMPLETED" to "已完成", "CANCELLED" to "已取消")
 private val paymentStatuses = mapOf("NOT_APPLICABLE" to "不涉及收款", "UNPAID" to "未支付", "PARTIAL" to "部分支付",
     "PAID" to "已支付", "PARTIAL_REFUND" to "部分退款", "REFUNDED" to "已退款")
 private val products = mapOf("MEMBERSHIP" to "商城会员", "ANNUAL_CARD" to "演出年卡", "GENERAL" to "商城订单")
@@ -37,9 +44,9 @@ private enum class CrmAction { GRANT, CUSTOMER, SERVICE, COMPLETE, CANCEL, TRANS
 @Composable
 internal fun CompanyBusinessScreen(
     state: AppState, model: PandoraViewModel,
-    initialServiceId: Long? = null, onExit: (() -> Unit)? = null, initialTab: Int=0,
+    initialServiceId: Long? = null, initialCustomerId: Long? = null, onExit: (() -> Unit)? = null, initialTab: Int=0,
     initialEmployeeId: Long? = null, onRefreshChanged: ((() -> Unit)?) -> Unit = {},
-    onOpenStandaloneActivities: (() -> Unit)? = null,
+
 ) {
     val session = state.session ?: return
     if (state.developmentPreview) {
@@ -50,9 +57,9 @@ internal fun CompanyBusinessScreen(
     }
     val api = remember(session.server) { ApiClient(session.server) }
     val scope = rememberCoroutineScope()
-    var tab by rememberSaveable { mutableIntStateOf(if (initialEmployeeId == null) initialTab else 1) }
-    var routes by rememberSaveable(initialServiceId) {
-        mutableStateOf(arrayListOf(initialServiceId?.let { "service/$it" } ?: "list"))
+    val tab=if(initialEmployeeId==null)initialTab else 1
+    var routes by rememberSaveable(initialServiceId,initialCustomerId) {
+        mutableStateOf(arrayListOf(initialServiceId?.let { "service/$it" } ?: initialCustomerId?.let { "customer/$it" } ?: "list"))
     }
     var search by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("") }
@@ -160,10 +167,28 @@ internal fun CompanyBusinessScreen(
         } finally { loading = false }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        if (route == "list") {
-            BusinessSubTabs(if(tab==0)0 else 2) {index->if(index==1)onOpenStandaloneActivities?.invoke() else tab=if(index==0)0 else 1}
-        } else IconButton(onClick=::back,enabled=!busy){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}
+    var shipping by remember(route,session.userId,session.server) { mutableStateOf(false) }
+
+    val motion = windowMotion(route to shipping)
+    val selectedCustomer = customer?.customer
+    if (shipping && session.role=="FOUNDER" && selectedCustomer!=null) {
+        Box(Modifier.fillMaxSize().then(motion)) { MallScreen(session,selectedCustomer) { shipping=false } }
+        return
+    }
+
+    Column(Modifier.fillMaxSize().then(motion).padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            IconButton(onClick=::back,enabled=!busy){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}
+            Text(when {
+                route.startsWith("service/") -> "服务详情"
+                route.startsWith("customer/") || tab==0 -> "客户档案"
+                initialEmployeeId!=null -> "我的业务记录"
+                else -> "权益记录"
+            },modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+            if(route=="list" && tab==1) RegisterService(!loading && customers.any {it.canRegisterService}) {form(CrmAction.SERVICE)}
+            if(route=="list" && tab==0 && session.role=="FOUNDER") TextButton(onClick={form(CrmAction.CUSTOMER)},enabled=!loading){Text("新建客户 ＋")}
+            if(customer?.customer?.editable==true)TextButton(onClick={form(CrmAction.CUSTOMER)},enabled=!loading){Text("编辑档案")}
+        }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Hint(it, true, onRetry = { revision++ }) }
         if (error != null && customer == null && service == null) return@Column
@@ -176,12 +201,9 @@ internal fun CompanyBusinessScreen(
                 }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        OutlinedTextField(search, { search = it.take(120) }, label = { Text("搜索客户") },
-                            placeholder = { Text("名称、联系人或可见电话") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
-                    item {
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End) {
-                            if(session.role=="FOUNDER")IconButton(onClick = { form(CrmAction.CUSTOMER) }, enabled = !loading) { Icon(Icons.Outlined.Add,"新建客户") }
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(search, { search = it.take(120) },
+                                placeholder = { Text("搜索姓名、公司或电话") }, singleLine = true, modifier = Modifier.weight(1f))
 
                         }
                     }
@@ -190,26 +212,38 @@ internal fun CompanyBusinessScreen(
                     }
                     visible.groupBy {it.companyName.ifBlank {"待补全公司"}}.forEach {(company,people)->
                         item(key="company/$company") {
-                            Text(company,style=MaterialTheme.typography.titleSmall,modifier=Modifier.padding(top=16.dp,bottom=4.dp))
+                            Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Box(Modifier.size(4.dp,16.dp).background(MaterialTheme.colorScheme.primary))
+                                Text(company,Modifier.weight(1f).padding(start=8.dp),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.secondary)
+                                Text(people.size.toString()+" 人",style=MaterialTheme.typography.labelMedium)
+                            }
                         }
                         items(people,key={it.id}) {row->
-                            CrmListItem(row.name,listOf(row.jobTitle,row.gender,row.phone).filter(String::isNotBlank).joinToString(" · ")) {open("customer",row.id)}
+                            Surface(onClick={open("customer",row.id)},color=MaterialTheme.colorScheme.surface,shadowElevation=1.dp) {
+                                Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    CustomerSeal(row,42)
+                                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                        Text(row.name,style=MaterialTheme.typography.titleMedium)
+                                        Text(listOf(row.jobTitle,row.gender,row.phone).filter(String::isNotBlank).joinToString(" · "),style=MaterialTheme.typography.bodySmall)
+                                    }
+                                    Text("›",style=MaterialTheme.typography.titleLarge)
+                                }
+                            }
                         }
                     }
                 }
             }
             route == "list" -> {
                 val visible = services.filter { row ->
-                    (status.isEmpty() || row.status == status) &&
+                        listOf(row.customerName,row.owner.name,crmServiceKinds[row.kind].orEmpty(),row.description).any {it.contains(search.trim(),true)} &&
+                        (status.isEmpty() || row.status==status) &&
                         (employeeId == null || row.owner.id == employeeId || row.participants.any { it.id == employeeId })
                 }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.End) {
-                            IconButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading && customers.any { it.canRegisterService }) { Icon(Icons.Outlined.Add,"登记服务") }
-
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            OutlinedTextField(search,{search=it.take(120)},placeholder={Text("搜索客户、服务或负责人")},singleLine=true,modifier=Modifier.weight(1f),colors=inkFieldColors())
                         }
-
                     }
                     item {
                         Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -218,29 +252,56 @@ internal fun CompanyBusinessScreen(
                         }
                     }
                     if (visible.isEmpty() && !loading) item {
-                        EmptyCard("暂无服务记录", if (customers.isEmpty()) "先到「客户」新建客户，再登记服务。" else "可登记参访、私宴、沙龙等服务。")
+                        EmptyCard("暂无服务记录", if (customers.isEmpty()) "先到「客户档案」新建客户。" else "可登记参访、私宴、沙龙等服务。")
                     }
-                    items(visible, key = { it.id }) { row -> ServiceListItem(row) { open("service", row.id) } }
+                    visible.sortedWith(compareBy<CrmService> {it.status!="PENDING"}.thenBy {it.scheduledAt})
+                        .groupBy { (it.status=="PENDING") to it.scheduledAt.take(10) }.forEach {(key,entries)->
+                            item {Text((if(key.first)"" else "已结束 · ")+key.second,Modifier.fillMaxWidth().inkReadingSurface().padding(vertical=6.dp),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.secondary)}
+                            items(entries,key={it.id}) {row->ServiceListItem(row,false){open("service",row.id)}}
+                        }
                 }
             }
             customer != null -> customer?.let { detail ->
                 val row = detail.customer
                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
-                        CrmHeading(row.name, row.companyName)
-                        row.grantEndsAt?.let {Text("授权至 ${crmTime(it)}",style=MaterialTheme.typography.labelSmall)}
-                        listOf("姓名" to row.name,"性别" to row.gender,"公司" to row.companyName,"职务" to row.jobTitle,"电话" to row.phone,"身份证号" to row.idNumber,"电子邮箱" to row.email).forEach {(label,value)->
-                            Row(Modifier.fillMaxWidth().padding(vertical=8.dp)) {Text(label,Modifier.width(88.dp),style=MaterialTheme.typography.bodyMedium);Text(value.ifBlank {"未填写"},Modifier.weight(1f))}
-                            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-                        }
-                        if(session.role=="FOUNDER")TextButton(onClick={form(CrmAction.GRANT)}){Text("信息授权管理 ›")}
-
-
-                    }
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (row.canRegisterService) IconButton(onClick = { form(CrmAction.SERVICE) }, enabled = !loading) { Icon(Icons.Outlined.Add,"登记服务") }
-                            if (row.editable) ControlTextButton(onClick = { form(CrmAction.CUSTOMER) }, enabled = !loading) { Text("编辑档案") }
+                        OutlinedCard(Modifier.fillMaxWidth(),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.16f)),
+                            colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+                                Row(verticalAlignment=Alignment.CenterVertically){
+                                    Text("客户资料",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                                    Text("档案编号 "+row.id,style=MaterialTheme.typography.labelSmall)
+                                }
+                                HorizontalDivider()
+                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+                                    CustomerSeal(row,56)
+                                    Column(Modifier.weight(1f)){
+                                        Text(row.name,style=MaterialTheme.typography.titleLarge)
+                                        Text(row.companyName.ifBlank {customerKind(row.kind)},color=MaterialTheme.colorScheme.secondary)
+                                    }
+                                }
+                                row.grantEndsAt?.let {Text("授权至 "+crmTime(it),style=MaterialTheme.typography.labelSmall)}
+                                Text("基本资料",style=MaterialTheme.typography.titleMedium)
+                                ArchiveField("姓名",row.name)
+                                ArchiveField("性别",row.gender)
+                                ArchiveField("公司",row.companyName)
+                                ArchiveField("职务",row.jobTitle)
+                                ArchiveField("身份证号",row.idNumber)
+                                HorizontalDivider()
+                                Text("联系方式",style=MaterialTheme.typography.titleMedium)
+                                ArchiveField("电话",row.phone)
+                                ArchiveField("电子邮箱",row.email)
+                                if(session.role=="FOUNDER") {
+                                    val address=defaultMallAddress(session,row.id)
+                                    ArchiveField("收货地址",address?.let {it.kind+" · "+it.region+it.street+" ›"} ?: "添加收货地址  ›",
+                                        Modifier.clickable {shipping=true}.padding(vertical=8.dp))
+                                    FilledTonalButton(onClick={form(CrmAction.GRANT)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
+                                        Icon(Icons.Outlined.Lock,null,Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("信息授权管理")
+                                    }
+                                }
+                            }
                         }
                     }
                     item { CrmHeading("订单与权益") }
@@ -252,7 +313,10 @@ internal fun CompanyBusinessScreen(
                             orderTarget = order; useTarget = use; form(CrmAction.REVERSE)
                         }, onService = { open("service", it) })
                     }
-                    item { CrmHeading("服务记录") }
+                    item {Row(Modifier.fillMaxWidth().inkReadingSurface(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+                        CrmHeading("服务记录")
+                        if(row.canRegisterService) RegisterService(!loading){form(CrmAction.SERVICE)}
+                    }}
                     if (detail.services.isEmpty()) item { Text("暂无可查看的服务") }
                     items(detail.services, key = { "customerService/${it.id}" }) { item -> ServiceListItem(item) { open("service", item.id) } }
                 }
@@ -261,26 +325,35 @@ internal fun CompanyBusinessScreen(
                 val row = detail.service
                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
-                        CrmHeading(crmServiceKinds[row.kind] ?: row.kind, "${serviceStatuses[row.status]} · ${paymentStatuses[row.paymentStatus]}")
-                        BackdropTextButton(onClick = { open("customer", row.customerId) }) { Text(row.customerName + " ›") }
-                        Text("负责人：${row.owner.name}")
-                        Text("参与人：" + row.participants.joinToString("、") { it.name }.ifEmpty { "无" })
-                        Text("计划：${crmTime(row.scheduledAt)}")
-                        row.actualAt?.let { Text("实际：${crmTime(it)}") }
-                        Text(row.description, modifier = Modifier.padding(top = 8.dp))
-                    }
-                    if (row.editable && row.status == "PENDING") item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ControlButton(onClick = { form(CrmAction.COMPLETE) }) { Text("完成服务") }
-                            ControlTextButton(onClick = { form(CrmAction.CANCEL) }) { Text("取消服务") }
+                        Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=8.dp)) {
+                                Row(verticalAlignment=Alignment.CenterVertically) {
+                                    Text(crmServiceKinds[row.kind] ?: row.kind,Modifier.weight(1f).padding(vertical=12.dp),style=MaterialTheme.typography.titleLarge)
+                                    Text(serviceStatuses[row.status].orEmpty(),color=MaterialTheme.colorScheme.primary)
+                                }
+                                ServiceField("客户",row.customerName+" ›"){open("customer",row.customerId)}
+                                ServiceField("计划时间",crmTime(row.scheduledAt),if(row.editable && row.status=="PENDING")"修改安排" else null){form(CrmAction.SERVICE)}
+                                ServiceField("负责人",row.owner.name,if(row.canTransfer)"转交" else null){form(CrmAction.TRANSFER)}
+                                ServiceField("参与人",row.participants.joinToString("、"){it.name}.ifEmpty {"无"})
+                                row.actualAt?.let { ServiceField("实际时间",crmTime(it)) }
+                                ServiceField("收款",paymentStatuses[row.paymentStatus].orEmpty())
+                                ServiceField("备注",row.description.ifBlank {"无"})
+                            }
                         }
-                        ControlTextButton(onClick = { form(CrmAction.SERVICE) }) { Text("修改安排") }
                     }
-                    if (row.canTransfer) item { ControlTextButton(onClick = { form(CrmAction.TRANSFER) }) { Text("转交负责人") } }
+                    if(row.editable && row.status=="PENDING")item {
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+                            ControlTextButton(onClick={form(CrmAction.CANCEL)},modifier=Modifier.weight(1f)){Text("取消服务")}
+                            Button(onClick={form(CrmAction.COMPLETE)},modifier=Modifier.weight(1.7f).heightIn(min=48.dp),
+                                colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.secondary)){Text("✓  完成服务")}
+                        }
+                    }
                     if (row.canCorrect) item { ControlTextButton(onClick = { form(CrmAction.CORRECT) }) { Text("更正完成记录") } }
                     item {
-                        CrmHeading("跟进任务")
-                        if (row.editable) ControlTextButton(onClick = { form(CrmAction.LINK) }) { Text("关联已有任务") }
+                        Row(Modifier.fillMaxWidth().inkReadingSurface(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+                            CrmHeading("跟进任务")
+                            if(row.editable)ControlTextButton(onClick={form(CrmAction.LINK)}){Text("＋ 关联已有任务")}
+                        }
                         if (detail.tasks.isEmpty()) Text("暂无关联任务")
                     }
                     items(detail.tasks, key = { "task/${it.id}" }) { task ->
@@ -375,9 +448,47 @@ private fun CrmListItem(title: String, detail: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ServiceListItem(service: CrmService, open: () -> Unit) {
-    CrmListItem("${crmServiceKinds[service.kind]} · ${service.customerName}",
-        "${serviceStatuses[service.status]} · ${crmTime(service.actualAt ?: service.scheduledAt)} · ${service.owner.name}", open)
+private fun ServiceListItem(service: CrmService,showDate:Boolean=true,open: () -> Unit) {
+    val (ink,icon)=when(service.kind) {
+        "VISIT" -> Color(0xFF276458) to R.drawable.business_visit
+        "SALON" -> Color(0xFFA34C2D) to R.drawable.business_salon
+        "SHOW" -> Color(0xFF425F86) to R.drawable.business_ticket
+        "BANQUET" -> Color(0xFF86632B) to R.drawable.business_order
+        else -> Color(0xFF725D7C) to R.drawable.business_service
+    }
+    val time=crmTime(service.scheduledAt)
+    Surface(onClick=open,shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surface,shadowElevation=2.dp) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).background(Brush.horizontalGradient(listOf(ink.copy(alpha=.16f),Color.Transparent))),
+            verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.width(3.dp).fillMaxHeight().background(ink))
+            Column(Modifier.width(76.dp).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                Icon(painterResource(icon),null,Modifier.size(21.dp),tint=if(LocalAppearance.current.mode==Appearance.DARK)MaterialTheme.colorScheme.secondary else ink)
+                Text(time.takeLast(5),style=MaterialTheme.typography.titleSmall)
+            }
+            VerticalDivider(Modifier.fillMaxHeight(.58f))
+            Column(Modifier.weight(1f).padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text((crmServiceKinds[service.kind] ?: service.kind)+" · "+service.customerName,style=MaterialTheme.typography.titleSmall)
+                if(showDate)Text(time.take(10),style=MaterialTheme.typography.bodySmall)
+                Text("负责人　"+service.owner.name,style=MaterialTheme.typography.bodySmall)
+                service.actualAt?.let {Text("实际 "+crmTime(it),style=MaterialTheme.typography.bodySmall)}
+            }
+            Text(serviceStatuses[service.status].orEmpty()+" ›",Modifier.padding(end=10.dp),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)
+        }
+    }
+}
+
+@Composable private fun RegisterService(enabled:Boolean,onClick:()->Unit) {
+    TextButton(onClick=onClick,enabled=enabled) {
+        Text("登记服务")
+        Icon(Icons.Outlined.Add,null,Modifier.size(19.dp))
+    }
+}
+
+@Composable private fun CustomerSeal(customer:CrmCustomer,size:Int) {
+    val ink=listOf(Color(0xFF29635B),Color(0xFF974B32),Color(0xFF3D5879),Color(0xFF765B83),Color(0xFF805920))[(customer.id%5).toInt()]
+    Box(Modifier.size(size.dp).background(Brush.linearGradient(listOf(ink.copy(alpha=.08f),ink.copy(alpha=.28f))),CircleShape),contentAlignment=Alignment.Center){
+        Text(customer.name.take(1),style=MaterialTheme.typography.titleLarge,color=if(LocalAppearance.current.mode==Appearance.DARK)MaterialTheme.colorScheme.onSurface else ink)
+    }
 }
 
 @Composable
@@ -398,6 +509,22 @@ private fun OrderCard(order: CrmOrder, services: List<CrmService>, userId: Long,
                 Text(if (use.reversedAt == null) "已核销 · ${crmTime(use.usedAt)}" else "已撤销 · ${use.reverseReason}")
                 ControlTextButton(onClick = { onService(use.serviceId) }) { Text("查看观演记录") }
                 if (order.mayReverse && use.reversedAt == null) ControlTextButton(onClick = { onReverse(use) }) { Text("撤销核销") }
+            }
+        }
+    }
+}
+
+@Composable private fun ServiceField(label:String,value:String,action:String?=null,onClick:(()->Unit)?=null) {
+    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+    Row(Modifier.fillMaxWidth().heightIn(min=46.dp),verticalAlignment=Alignment.CenterVertically) {
+        Text(label,Modifier.width(68.dp),style=MaterialTheme.typography.bodyMedium)
+        if(label=="客户" && onClick!=null) {
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick=onClick){Text(value)}
+        } else {
+            Text(value,Modifier.weight(1f).padding(vertical=8.dp),textAlign=androidx.compose.ui.text.style.TextAlign.End)
+            if(action!=null && onClick!=null)TextButton(onClick=onClick,modifier=Modifier.widthIn(min=76.dp),contentPadding=PaddingValues(horizontal=6.dp)){
+                Text(action,color=MaterialTheme.colorScheme.secondary)
             }
         }
     }

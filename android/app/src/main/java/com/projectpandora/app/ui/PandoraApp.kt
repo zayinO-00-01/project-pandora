@@ -76,7 +76,7 @@ import java.time.format.DateTimeFormatter
     val headerHeight=(if(homeHeader && (readFailures.isNotEmpty() || state.developmentPreview))96.dp else if(homeHeader)72.dp else if(state.developmentPreview)64.dp else 48.dp) * maxOf(1f,LocalDensity.current.fontScale)
     BackHandler(enabled=state.editor==null && state.selectedTaskId==null && state.screen!="home" && !state.dispatchOpen) {
         if(!state.saving)when {
-            state.screen=="crm-service" -> model.screen("notifications")
+            state.screen in setOf("crm-service","crm-customer") -> model.screen("notifications")
             state.screen=="logs" && showLogCalendar -> showLogCalendar=false
             state.screen=="day" && companyTab!=COMPANY_CALENDAR -> companyTab=COMPANY_CALENDAR
             state.screen=="labels" -> model.screen("profile")
@@ -97,6 +97,7 @@ import java.time.format.DateTimeFormatter
         state.screen=="logs" -> "工作日志"
         state.screen=="day" -> "公司"
         state.screen=="crm-service" -> "服务详情"
+        state.screen=="crm-customer" -> "客户档案"
         state.screen=="profile" -> "我的"
         state.screen=="archive" -> "本人档案"
         state.screen=="notifications" -> "消息中心"
@@ -107,7 +108,7 @@ import java.time.format.DateTimeFormatter
     Box(Modifier.fillMaxSize()) {
     WorkspaceBackground(Modifier.matchParentSize())
     Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(MaterialTheme.colorScheme.background))
-    Scaffold(containerColor=Color.Transparent,contentColor=MaterialTheme.colorScheme.onBackground,topBar={if(state.screen!="labels" && state.editor==null)Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top=12.dp,bottom=6.dp),contentAlignment=Alignment.TopCenter) {TopAppBar(modifier=Modifier.widthIn(max=600.dp).fillMaxWidth(),expandedHeight=headerHeight,windowInsets=WindowInsets(0,0,0,0),navigationIcon={
+    Scaffold(containerColor=Color.Transparent,contentColor=MaterialTheme.colorScheme.onBackground,topBar={if(state.screen!="labels" && state.editor==null && (state.selectedTaskId==null || state.dispatchOpen))Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top=12.dp,bottom=6.dp),contentAlignment=Alignment.TopCenter) {TopAppBar(modifier=Modifier.widthIn(max=600.dp).fillMaxWidth(),expandedHeight=headerHeight,windowInsets=WindowInsets(0,0,0,0),navigationIcon={
         if(state.screen!="profile")Box(Modifier.size(48.dp)) {
             IconButton(onClick={feedback();model.loadNotifications();model.screen("inbox")},enabled=!state.saving,modifier=Modifier.fillMaxSize()) {
                 Icon(painterResource(R.drawable.console_bell),contentDescription="消息",modifier=Modifier.size(21.dp))
@@ -124,7 +125,7 @@ import java.time.format.DateTimeFormatter
     }},actions={
         if(state.screen=="day" && state.selectedTaskId==null && !state.dispatchOpen)Row(Modifier.padding(end=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             if(companyTab==COMPANY_CALENDAR)CompanyBookButton("全部任务",R.drawable.company_task_book,!state.saving) {model.screen("tasks")}
-            if(companyTab==COMPANY_CRM)WorkspaceHeaderButton("刷新",R.drawable.console_sync,!state.saving && businessRefresh!=null,outlined=true) {
+            if(companyTab==COMPANY_CRM)WorkspaceHeaderButton("刷新",R.drawable.console_sync,!state.saving && businessRefresh!=null) {
                 businessRefresh?.invoke()
             }
             if(companyTab==COMPANY_CALENDAR)CompanyBookButton("通讯录",R.drawable.company_phone_book,!state.saving) {model.screen("directory")}
@@ -142,7 +143,7 @@ import java.time.format.DateTimeFormatter
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {NavigationBar(containerColor=MaterialTheme.colorScheme.background,tonalElevation=0.dp,modifier=Modifier.widthIn(max=600.dp).fillMaxWidth().height(72.dp),windowInsets=WindowInsets(0,0,0,0)) {
                 val items=listOf(Triple("home","首页",R.drawable.console_home),Triple("day","公司",R.drawable.console_calendar),Triple("logs","日志",R.drawable.console_log),Triple("profile","我的",R.drawable.console_person))
                 items.forEach {(key,label,icon)->
-                    val active=state.screen==key || (state.screen in listOf("organization","inbox") && state.workspaceReturnScreen==key) || (key=="day" && state.screen in listOf("tasks","directory","archive","crm-service")) || (key=="profile" && state.screen=="labels") || (key=="home" && state.screen=="ai")
+                    val active=state.screen==key || (state.screen in listOf("organization","inbox") && state.workspaceReturnScreen==key) || (key=="day" && state.screen in listOf("tasks","directory","archive","crm-service","crm-customer")) || (key=="profile" && state.screen=="labels") || (key=="home" && state.screen=="ai")
                     val filled=when(key) {"home"->Icons.Filled.Home;"day"->Icons.Filled.DateRange;"logs"->Icons.Filled.Edit;else->Icons.Filled.Person}
                     NavigationBarItem(selected=active,onClick={feedback();model.screen(key)},enabled=!state.saving,
                         icon={if(active && key=="day")Icon(painterResource(R.drawable.console_calendar_filled),null,modifier=Modifier.size(21.dp)) else if(active)Icon(filled,null,modifier=Modifier.size(21.dp)) else Icon(painterResource(icon),null,modifier=Modifier.size(21.dp))},
@@ -155,7 +156,7 @@ import java.time.format.DateTimeFormatter
     }) {padding->Box(Modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter) {Column(Modifier.fillMaxHeight().widthIn(max=600.dp).fillMaxWidth().padding(padding)) {
         state.notificationReadError?.let {Box(Modifier.padding(horizontal=20.dp,vertical=8.dp)) {Hint(it,true,onRetry=model::retryNotificationRead,retryEnabled=!state.notificationReadBusy)}}
         state.notice?.takeUnless {state.developmentPreview && it.startsWith("开发预览：")}?.let {Box(Modifier.padding(horizontal=20.dp,vertical=8.dp)) {Hint(it)}}
-        AnimatedContent(targetState=state,modifier=Modifier.fillMaxSize(),contentKey={"${it.screen}:${it.editor!=null}:${it.selectedTaskId}:${it.dispatchOpen}:${it.notifiedCrmServiceId}"},transitionSpec={
+        AnimatedContent(targetState=state,modifier=Modifier.fillMaxSize(),contentKey={"${it.screen}:${it.editor!=null}:${it.selectedTaskId}:${it.dispatchOpen}:${it.notifiedCrmReferenceId}"},transitionSpec={
             val origin=when {
                 initialState.screen=="home" && targetState.screen=="tasks"->TransformOrigin(1f,0f)
                 initialState.screen=="home" && targetState.screen=="logs"->TransformOrigin(1f,1f)
@@ -174,9 +175,10 @@ import java.time.format.DateTimeFormatter
             "day" -> pageState.SaveableStateProvider("company:${page.session?.server}:${page.session?.userId}") {
                 CompanyScreen(page,model,companyTab,onTabChange={companyTab=it},onRefreshChanged={businessRefresh=it})
             }
-            "crm-service" -> page.notifiedCrmServiceId?.let { id ->
+            "crm-customer","crm-service" -> page.notifiedCrmReferenceId?.let { id ->
                 key(page.session,id) {
-                    CompanyBusinessScreen(page,model,initialServiceId=id,onExit={model.screen("notifications")})
+                    CompanyBusinessScreen(page,model,initialServiceId=id.takeIf {page.screen=="crm-service"},
+                        initialCustomerId=id.takeIf {page.screen=="crm-customer"},onExit={model.screen("notifications")})
                 }
             }
             "ai" -> HomeScreen(page,model,onExpandedChange={homePanelOpen=it})
@@ -194,8 +196,8 @@ import java.time.format.DateTimeFormatter
     }
 }
 
-@Composable private fun WorkspaceHeaderButton(label: String,icon: Int,enabled: Boolean,loading: Boolean=false,outlined: Boolean=false,onClick: ()->Unit) {
-    Surface(onClick=onClick,enabled=enabled,border=if(outlined)androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant) else null,color=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.secondary,shape=MaterialTheme.shapes.medium,shadowElevation=0.dp,modifier=Modifier.size(48.dp).semantics {contentDescription=label}) {
+@Composable private fun WorkspaceHeaderButton(label: String,icon: Int,enabled: Boolean,loading: Boolean=false,onClick: ()->Unit) {
+    Surface(onClick=onClick,enabled=enabled,color=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.secondary,shape=MaterialTheme.shapes.medium,shadowElevation=0.dp,modifier=Modifier.size(48.dp).semantics {contentDescription=label}) {
         Box(contentAlignment=Alignment.Center) {
             if(loading)CircularProgressIndicator(Modifier.size(22.dp),strokeWidth=2.dp)
             else Icon(painterResource(icon),null,modifier=Modifier.size(23.dp))

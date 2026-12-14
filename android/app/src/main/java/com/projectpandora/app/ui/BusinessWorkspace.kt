@@ -34,14 +34,12 @@ import com.projectpandora.app.R
 import com.projectpandora.app.AppState
 import com.projectpandora.app.data.*
 
-private data class BusinessExample(val id: String,val kind: String,val title: String,val subtitle: String,val detail: String,val activityDate: String?=null)
+private data class BusinessExample(val id: String,val kind: String,val title: String,val subtitle: String,val detail: String)
 private val businessExamples=listOf(
     BusinessExample("customer-1","客户与会员","星河科技","企业客户 · 参访与沙龙","联系人：示例陈女士\n业务负责人：示例客户运营\n近期业务：秋季企业参访\n跟进记录：已确认参加意向，待确认人数。"),
     BusinessExample("customer-2","客户与会员","林女士","个人会员 · 商城与演出","会员类型：年度会员（示例）\n资格：有效\n演出年卡：剩余 6 次（示例）\n近期参与：会员沙龙\n待服务：权益使用说明回访。"),
     BusinessExample("service-1","权益与服务","会员权益使用回访","林女士 · 待确认","服务内容：说明会员权益和年卡使用方式。\n关联业务：会员服务\n本次确认只用于界面演示。"),
     BusinessExample("service-2","权益与服务","企业参访接待确认","星河科技 · 待确认","服务内容：确认参访人数、路线与现场接待。\n关联业务：企业参访\n本次确认只用于界面演示。"),
-    BusinessExample("event-1","业务活动","企业参访 · 秋季交流","负责人：示例陈经理","业务类型：企业参访\n参与客户：星河科技（示例）\n参与员工：客户运营、现场接待（示例）\n准备情况：待确认参访人数及场地。"),
-    BusinessExample("event-2","业务活动","周末会员沙龙","负责人：示例王组长","业务类型：会员沙龙\n参与客户：年度会员（示例）\n参与员工：活动运营、会员服务（示例）\n准备情况：待确认活动物料。")
 )
 
 @Composable private fun PreviewNotice() {
@@ -86,28 +84,36 @@ private val businessExamples=listOf(
     }
 }
 
-@Composable internal fun StandaloneBusinessScreen(state: AppState,onRefreshChanged: ((()->Unit)?)->Unit,onExit: ()->Unit) {
+@Composable internal fun StandaloneBusinessScreen(state: AppState,onRefreshChanged: ((()->Unit)?)->Unit,onService:(Long)->Unit,openRecords: (Int)->Unit) {
     var category by rememberSaveable {mutableStateOf("")}
     var query by rememberSaveable {mutableStateOf("")}
     var selectedId by rememberSaveable {mutableStateOf<String?>(null)}
-    var creating by remember {mutableStateOf(false)}
-    var activityTitle by rememberSaveable {mutableStateOf("")}
-    val extraActivities=remember {mutableStateListOf<BusinessExample>()}
+    var services by remember {mutableStateOf<List<CrmService>>(emptyList())}
     val confirmed=remember {mutableStateMapOf<String,Boolean>()}
     val session=state.session ?: return
+    var shopping by rememberSaveable(session.server,session.userId) { mutableStateOf(false) }
+    val motion=windowMotion(category to shopping)
+    if (shopping) {
+        Box(Modifier.fillMaxSize().then(motion)) { MallScreen(session) { shopping=false } }
+        return
+    }
     val preview=state.developmentPreview
     val scope=rememberCoroutineScope()
     var records by remember {mutableStateOf<List<BusinessRecord>>(emptyList())}
     var loaded by remember {mutableStateOf(preview)}
     var busy by remember {mutableStateOf(false)}
     var error by remember {mutableStateOf<String?>(null)}
-    var activityDate by rememberSaveable {mutableStateOf(today().toString())}
-    var requestId by rememberSaveable {mutableStateOf(java.util.UUID.randomUUID().toString())}
+
     val api=remember(session.server,preview) {if(preview)null else ApiClient(session.server)}
     fun failure(e: Exception)=if(e is ApiException && e.status==404)"当前服务器尚未部署客户业务接口，请更新后端后重试" else e.message ?: "业务请求失败，请重试"
     fun reload() {if(!preview && !busy)scope.launch {
         busy=true;error=null
-        try {records=withContext(Dispatchers.IO) {requireNotNull(api).businessRecords(session)};loaded=true}
+        try {
+            val client=requireNotNull(api)
+            services=withContext(Dispatchers.IO){client.crmServices(session)}
+            loaded=true
+            records=withContext(Dispatchers.IO){client.businessRecords(session)}
+        }
         catch(e: kotlinx.coroutines.CancellationException){throw e}
         catch(e: Exception){error=failure(e)}
         finally {busy=false}
@@ -117,49 +123,74 @@ private val businessExamples=listOf(
         onDispose {onRefreshChanged(null)}
     }
     LaunchedEffect(Unit) {reload()}
-    val examples=if(preview)businessExamples+extraActivities else records.map {BusinessExample(it.id.toString(),when(it.kind){"customer"->"客户与会员";"service"->"权益与服务";else->"业务活动"},it.title,it.subtitle,it.detail,it.activityDate)}
+    val examples=if(preview)businessExamples else records.filterNot {it.kind=="activity"}.map {BusinessExample(it.id.toString(),if(it.kind=="customer")"客户与会员" else "权益与服务",it.title,it.subtitle,it.detail)}
+    val activities=services.mapNotNull {row->
+        runCatching {java.time.LocalDateTime.parse(row.scheduledAt)}.getOrNull()?.let {it to row}
+    }.sortedBy {it.first}
     fun isConfirmed(entry: BusinessExample)=if(preview)confirmed[entry.id]==true else records.any {it.id.toString()==entry.id && it.status=="confirmed"}
     val selected=examples.firstOrNull {it.id==selectedId}
     BackHandler(enabled=category.isNotEmpty()) {category="";query=""}
-    Column(Modifier.fillMaxSize()) {
-        SmallBackButton(onClick=onExit,modifier=Modifier.padding(horizontal=16.dp))
+    Column(Modifier.fillMaxSize().then(motion)) {
         LazyColumn(Modifier.weight(1f).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=6.dp,bottom=24.dp)) {
                 val dashboard=category.isEmpty() && query.isBlank()
                 if(category.isNotEmpty())item {Text(category,style=MaterialTheme.typography.titleMedium,modifier=Modifier.inkReadingSurface())}
-                item {Text(if(preview)"示例数据 · 本地预览" else "业务记录 · 按组织权限显示",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())}
+                if(preview)item {Text("示例数据 · 本地预览",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())}
                 if(busy)item {LinearProgressIndicator(Modifier.fillMaxWidth())}
                 error?.let {message->item {Hint(message,true,onRetry={reload()})}}
-                item {Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                if(!dashboard)item {Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(query,{query=it},placeholder={Text("搜索客户、会员或活动")},singleLine=true,modifier=Modifier.weight(1f),colors=OutlinedTextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface,unfocusedContainerColor=MaterialTheme.colorScheme.surface,disabledContainerColor=MaterialTheme.colorScheme.surface,unfocusedBorderColor=MaterialTheme.colorScheme.onSurface.copy(alpha=.2f)))
-                    FilledTonalIconButton(onClick={creating=true},enabled=!busy,shape=MaterialTheme.shapes.small) {Icon(painterResource(R.drawable.console_add),"新建业务活动",modifier=Modifier.size(22.dp))}
+
                 }}
-                if(category.isNotEmpty())item {SmallBackButton(onClick={category="";query=""})}
+                if(category.isNotEmpty())item {
+                    SmallBackButton(onClick={category="";query=""})
+                    Text(when(category) {
+                        "客户档案" -> "客户资料与会员记录。"
+                        "会员管理" -> "按客户记录中的“会员”文字筛选。"
+                        "演出年卡" -> "按客户记录中的“年卡”文字筛选。"
+                        "权益记录", "服务跟进" -> "显示权益与服务类业务记录。"
+                        else -> "按业务类型及记录文字筛选。"
+                    },style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if(dashboard) {
-                    item {BusinessEntryGrid {category=it}}
+                    item {BusinessEntryGrid { when(it) {
+                        "积分商城" -> shopping=true
+                        "客户档案" -> if(preview)category=it else openRecords(0)
+                        "权益记录" -> if(preview)category=it else openRecords(1)
+                        else -> category=it
+                    } }}
                     if(loaded)item {BusinessSectionTitle("我的待办","查看全部") {category="待办事项"}}
                     if(loaded)item {Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        BusinessTodoTile("待跟进客户",examples.count {it.kind=="客户与会员"},false,Modifier.weight(1f)) {category="客户档案"}
+                        BusinessTodoTile("待跟进客户",examples.count {it.kind=="客户与会员"},false,Modifier.weight(1f)) {if(preview)category="客户档案" else openRecords(0)}
                         BusinessTodoTile("待确认服务",examples.count {it.kind=="权益与服务" && !isConfirmed(it)},true,Modifier.weight(1f)) {category="待确认服务"}
                     }}
-                    if(loaded)item {BusinessSectionTitle("近期活动","全部活动") {category="业务活动"}}
+                    item {BusinessSectionTitle("近期活动","全部活动") {if(preview)category="权益记录" else openRecords(1)}}
                 }
-                val visible=examples.filter {entry->
-                    (if(dashboard)entry.kind=="业务活动" else businessMatches(entry,category,isConfirmed(entry))) &&
+                val kinds=mapOf("演出活动" to "SHOW","企业参访" to "VISIT","沙龙活动" to "SALON")
+                if(dashboard || category in kinds) {
+                    val entries=if(dashboard)activities.filter {it.second.status=="PENDING" && !it.first.toLocalDate().isBefore(today())}.take(5)
+                        else activities.filter {(_,service)->service.kind==kinds[category] && (service.customerName+service.owner.name+service.description).contains(query.trim(),true)}
+                    items(entries,key={"service/"+it.second.id}) {(date,row)->
+                        BusinessActivityCard(row,date) {onService(row.id)}
+                    }
+                    if(loaded && entries.isEmpty())item {Text(if(dashboard)"暂无近期活动" else "暂无匹配记录",Modifier.inkReadingSurface().padding(16.dp))}
+                } else {
+                    val visible=examples.filter {entry->
+                        businessMatches(entry,category,isConfirmed(entry)) &&
                     (query.isBlank() || (entry.title+entry.subtitle+entry.detail).contains(query.trim(),true))
                 }
                 items(visible,key={it.id}) {entry->
-                    if(entry.kind=="业务活动")BusinessActivityCard(entry,entry.activityDate?.let {java.time.LocalDate.parse(it)} ?: today().plusDays(examples.filter {it.kind=="业务活动"}.indexOf(entry).toLong()+1)) {selectedId=entry.id}
-                    else BusinessRow(entry.title,entry.subtitle+if(isConfirmed(entry))if(preview)" · 已确认（演示）" else " · 已确认" else "") {selectedId=entry.id}
+                    BusinessRow(entry.title,entry.subtitle+if(isConfirmed(entry))if(preview)" · 已确认（演示）" else " · 已确认" else "") {selectedId=entry.id}
                 }
                 if(visible.isEmpty())item {Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth()) {
-                    Text(if(!loaded)if(busy)"正在读取业务数据…" else "尚未读取业务数据，请重试" else if(category=="商城订单")"商城订单尚未接入" else "暂无匹配记录",modifier=Modifier.padding(24.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if(!loaded)if(busy)"正在读取业务数据…" else "尚未读取业务数据，请重试" else "暂无匹配记录",modifier=Modifier.padding(24.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 }}
         }
     }
     selected?.let {entry->AlertDialog(onDismissRequest={if(!busy)selectedId=null},title={Text(entry.title)},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
         if(preview)Text("示例数据",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.secondary)
         Text(entry.detail)
-        if(entry.kind=="业务活动")Text("活动日期：${entry.activityDate ?: today().plusDays(examples.filter {it.kind=="业务活动"}.indexOf(entry).toLong()+1)}")
+
         error?.let {Text(it,color=MaterialTheme.colorScheme.error)}
     }},confirmButton={ControlTextButton(enabled=!busy,onClick={
         if(entry.kind!="权益与服务" || isConfirmed(entry))selectedId=null
@@ -173,23 +204,7 @@ private val businessExamples=listOf(
             catch(e: Exception){error=failure(e)} finally {busy=false}
         }
     }) {Text(if(entry.kind=="权益与服务" && !isConfirmed(entry))if(preview)"确认服务（演示）" else "确认服务" else "关闭")}},dismissButton={if(entry.kind=="权益与服务")ControlTextButton(enabled=!busy,onClick={selectedId=null}) {Text("取消")}})}
-    val dateValid=runCatching {java.time.LocalDate.parse(activityDate)}.isSuccess
-    if(creating)AlertDialog(onDismissRequest={if(!busy)creating=false},title={Text(if(preview)"新建业务活动 · 演示" else "新建业务活动")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        if(preview)Text("演示活动仅在本次预览中展示。",style=MaterialTheme.typography.bodySmall)
-        OutlinedTextField(activityTitle,{activityTitle=it.take(80)},label={Text("活动名称")},singleLine=true,enabled=!busy,colors=inkFieldColors())
-        OutlinedTextField(activityDate,{activityDate=it.take(10)},label={Text("活动日期（YYYY-MM-DD）")},singleLine=true,enabled=!busy,isError=!dateValid,colors=inkFieldColors())
-        error?.let {Text(it,color=MaterialTheme.colorScheme.error)}
-    }},confirmButton={ControlTextButton(onClick={
-        if(preview){extraActivities.add(BusinessExample("local-${extraActivities.size}","业务活动",activityTitle.trim(),"演示活动 · 待完善","演示活动",activityDate));activityTitle="";category="业务活动";query="";creating=false}
-        else scope.launch {
-            busy=true;error=null
-            try {
-                val created=withContext(Dispatchers.IO){requireNotNull(api).createBusinessRecord(session,BusinessRecordInput(requestId,"activity",activityTitle.trim(),"负责人：${session.displayName ?: session.username}",activityDate=activityDate))}
-                records=listOf(created)+records.filterNot {it.id==created.id};activityTitle="";requestId=java.util.UUID.randomUUID().toString();category="业务活动";query="";creating=false
-            } catch(e: kotlinx.coroutines.CancellationException){throw e}
-            catch(e: Exception){error=failure(e)} finally {busy=false}
-        }
-    },enabled=activityTitle.isNotBlank() && dateValid && !busy) {Text(if(busy)"保存中…" else if(preview)"添加演示活动" else "创建活动")}},dismissButton={ControlTextButton(enabled=!busy,onClick={creating=false}) {Text("取消")}})
+
 
 }
 
@@ -332,14 +347,12 @@ private fun businessMatches(entry: BusinessExample,category: String,confirmed: B
         "权益记录","服务跟进","权益与服务" -> entry.kind=="权益与服务"
         "待确认服务" -> entry.kind=="权益与服务" && !confirmed
         "待办事项" -> entry.kind=="客户与会员" || entry.kind=="权益与服务" && !confirmed
-        "商城订单" -> false // shortcut: 尚未接入商城，接入订单接口后替换空状态。
-        "业务活动" -> entry.kind=="业务活动"
-        else -> entry.kind=="业务活动" && category.removeSuffix("活动") in text
+        else -> false
     }
 }
 
 @Composable private fun BusinessEntryGrid(onSelect: (String)->Unit) {
-    val entries=listOf("客户档案","会员管理","演出年卡","权益记录","服务跟进","商城订单","演出活动","企业参访","沙龙活动")
+    val entries=listOf("客户档案","会员管理","演出年卡","权益记录","服务跟进","积分商城","演出活动","企业参访","沙龙活动")
     val icons=listOf(R.drawable.console_person,R.drawable.business_member,R.drawable.business_ticket,
         R.drawable.console_log,R.drawable.business_service,R.drawable.business_order,
         R.drawable.console_calendar,R.drawable.business_visit,R.drawable.business_salon)
@@ -354,7 +367,7 @@ private fun businessMatches(entry: BusinessExample,category: String,confirmed: B
                         val index=row*3+column
                         Surface(onClick={onSelect(label)},modifier=Modifier.weight(1f),color=Color.Transparent,shape=MaterialTheme.shapes.small) {
                             Column(Modifier.heightIn(min=72.dp).padding(horizontal=3.dp,vertical=7.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                Surface(color=if(index%2==0)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primary.copy(alpha=.1f).compositeOver(MaterialTheme.colorScheme.surface),shape=MaterialTheme.shapes.small) {
+                                Surface(color=Color.Transparent,shape=MaterialTheme.shapes.small) {
                                     Box(Modifier.size(28.dp),contentAlignment=Alignment.Center) {
                                         Icon(painterResource(icons[index]),null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(23.dp))
                                     }
@@ -390,7 +403,7 @@ private fun businessMatches(entry: BusinessExample,category: String,confirmed: B
     }
 }
 
-@Composable private fun BusinessActivityCard(entry: BusinessExample,date: java.time.LocalDate,onClick: ()->Unit) {
+@Composable private fun BusinessActivityCard(row: CrmService,date: java.time.LocalDateTime,onClick: ()->Unit) {
     Surface(onClick=onClick,color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,
         border=BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.14f)),shadowElevation=1.dp,modifier=Modifier.fillMaxWidth()) {
         Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -401,11 +414,11 @@ private fun businessMatches(entry: BusinessExample,category: String,confirmed: B
                 }
             }
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                Text(entry.title,style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
-                Text(entry.subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text((crmServiceKinds[row.kind] ?: row.kind)+" · "+row.customerName,style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(crmTime(row.scheduledAt).takeLast(5)+"　负责人 "+row.owner.name,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
             }
             Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.extraSmall) {
-                Text("准备中",style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(horizontal=6.dp,vertical=4.dp))
+                Text(serviceStatuses[row.status] ?: row.status,style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(horizontal=6.dp,vertical=4.dp))
             }
         }
     }

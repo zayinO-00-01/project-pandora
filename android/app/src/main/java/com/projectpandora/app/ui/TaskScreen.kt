@@ -70,11 +70,28 @@ import java.time.format.DateTimeFormatter
         RelatedTaskList(state,model)
         return
     }
-    LazyColumn(Modifier.fillMaxSize().imePadding().padding(horizontal=20.dp),
+    var menu by remember(selected){mutableStateOf(false)}
+    var editLabels by rememberSaveable(selected){mutableStateOf(false)}
+    val completionReview=task?.reviewStatus=="pending_done"
+    val reviewing=completionReview && task?.id in reviewIds
+    Column(Modifier.fillMaxSize().imePadding()) {
+    Row(Modifier.fillMaxWidth().inkReadingSurface().padding(horizontal=12.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+        SmallBackButton(onClick=model::closeTask,enabled=!state.saving)
+        Text(if(reviewing)"任务审核" else "任务详情",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+        if(task!=null && ordinaryDetail && !task.deleted && (task.createdBy==mine || isFounder))Box {
+            val pending=taskHasPendingReview(task,state.taskReviewRecords)
+            TextButton(onClick={menu=true},enabled=!state.saving){Text("•••")}
+            DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                DropdownMenuItem(text={Text("修改任务")},enabled=!pending && task.approvalStatus!="pending",onClick={menu=false;model.editTaskDetails(task)})
+                DropdownMenuItem(text={Text("删除任务",color=MaterialTheme.colorScheme.error)},enabled=!pending || isFounder,onClick={menu=false;deleteTarget=task})
+            }
+        }
+    }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal=20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=28.dp)) {
         item {Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            SmallBackButton(onClick=model::closeTask,enabled=!state.saving)
-            ScreenHeading("任务详情","查看责任、时间节点与最新进度。")
+            state.taskDetailError?.let {Hint(it,true,onRetry=model::loadSelectedTaskDetail)}
+            state.taskReviewError?.let {Hint(it,true,onRetry=model::refresh)}
             if(state.taskLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
             state.taskError?.let {Hint("任务读取失败：$it\n请刷新；已显示的任务可能是上次读取的内容。",true)}
         }}
@@ -95,20 +112,33 @@ import java.time.format.DateTimeFormatter
         } else {
             val pendingRecords=state.taskReviewRecords.filter {it.taskId==task.id && it.status=="pending"}
             val pendingReview=taskHasPendingReview(task,state.taskReviewRecords)
-            item {Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text("任务状态：${if(taskIsApproved(task))"已生效" else reviewStatus(task.approvalStatus)}",color=MaterialTheme.colorScheme.secondary,modifier=Modifier.inkReadingSurface())
-                state.taskReviewRecords.filter {it.taskId==task.id}.take(3).forEach {review->Text("${reviewOperation(review.operation)} · ${reviewStatus(review.status)} · 审核人 ${review.reviewerName}",style=MaterialTheme.typography.bodySmall,modifier=Modifier.inkReadingSurface())}
-                state.workspaceError?.let {Hint(it,true)}
-            }}
-            item {OutlinedCard(Modifier.fillMaxWidth(),colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.onSurface)) {Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text(task.title,style=MaterialTheme.typography.titleLarge)
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {TaskPriorityText(task.priority,onLabel=false);Text(taskFeedbackLabel(task),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                Text(task.detail.ifBlank {"暂无任务说明"},style=MaterialTheme.typography.bodyLarge)
+            val canLabel=!reviewing && !task.deleted && !pendingReview && (task.createdBy==mine || task.isResponsible(mine) || isFounder)
+            state.workspaceError?.let {item {Hint(it,true)}}
+            item {Column(Modifier.fillMaxWidth().inkReadingSurface().padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(task.title,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                    Text(taskFeedbackLabel(task),color=MaterialTheme.colorScheme.secondary)
+                }
+                Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){Text("#"+task.id);TaskPriorityText(task.priority,onLabel=false)}
+                listOf("创建人" to task.creatorName,"责任人" to task.assigneeName,
+                    "开始时间" to dueLabel(task.startAt),"截止时间" to dueLabel(task.dueAt)).forEach {(label,value)->
+                    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                        Text(label,Modifier.width(80.dp),style=MaterialTheme.typography.bodyMedium)
+                        Text(value,Modifier.weight(1f),textAlign=androidx.compose.ui.text.style.TextAlign.End)
+                    }
+                }
                 HorizontalDivider()
-                Text("任务编号：#${task.id}\n创建人：${task.creatorName}\n责任人：${task.assigneeName}\n开始时间：${task.startAt?.let {dueLabel(it)} ?: "未指定"}\n截止时间：${dueLabel(task.dueAt)}",style=MaterialTheme.typography.bodyMedium)
-                CompactLabelRow(contentTags(state,"task",task.id,task.label),onClick=if(state.saving)null else model::openTaskLabel)
-            }}}
-            if(!task.deleted && !pendingReview && (task.createdBy==mine || task.isResponsible(mine) || isFounder))item {
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                    Text("任务标签",Modifier.width(80.dp))
+                    Box(Modifier.weight(1f),contentAlignment=androidx.compose.ui.Alignment.CenterEnd){
+                        CompactLabelRow(contentTags(state,"task",task.id,task.label),onClick=if(state.saving)null else model::openTaskLabel)
+                    }
+                    if(canLabel)TextButton(onClick={editLabels=!editLabels}){Text(if(editLabels)"收起" else "编辑")}
+                }
+                Text(task.detail.ifBlank {"暂无任务说明"},style=MaterialTheme.typography.bodyLarge)
+            }}
+            if(canLabel && editLabels)item {
                 var chosen by remember(task.id,state.contentLabels) {mutableStateOf(contentTags(state,"task",task.id,task.label).map {it.id})}
                 Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     MultiLabelPicker(state.labels,chosen,!state.saving,historical=contentTags(state,"task",task.id,task.label)) {chosen=it}
@@ -116,7 +146,7 @@ import java.time.format.DateTimeFormatter
                     state.workspaceError?.let {Hint(it,true)}
                 }
             }
-            if(taskIsApproved(task) && !task.deleted && state.taskNote.taskId==task.id)item {PrivateTaskNote(state,model)}
+
             if(!taskIsApproved(task) && !taskApprovalExpired(task))item {Hint(if(task.approvalStatus=="pending")"等待创建人当前直属上级审核，批准后才能开始反馈进度。" else "此任务未获批准，请根据审核意见重新安排。")}
             if(taskApprovalExpired(task) && task.approvalExpiryHistory.isNullOrEmpty()) {
                 item {Hint(task.approvalNote.orEmpty())}
@@ -157,7 +187,7 @@ import java.time.format.DateTimeFormatter
                 }}
             }
             val reviewLabel=taskReviewLabel(task.reviewStatus)
-            if(reviewLabel!=null)item {OutlinedCard(Modifier.fillMaxWidth()) {Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(reviewLabel!=null && !completionReview)item {OutlinedCard(Modifier.fillMaxWidth()) {Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("审核状态：$reviewLabel",style=MaterialTheme.typography.titleMedium)
                 task.pendingChange?.takeIf {it.isNotBlank()}?.let {payload->
                     Text("拟变更内容",style=MaterialTheme.typography.labelLarge)
@@ -169,23 +199,39 @@ import java.time.format.DateTimeFormatter
                     ControlTextButton(onClick={rejectTarget=task;rejectReason=""},enabled=!state.saving) {Text("驳回")}
                 } else if(isPendingReview(task.reviewStatus))Text("等待相关人审核。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }}}
-            if(ordinaryDetail && !task.deleted && (task.createdBy==mine || isFounder))item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                if((task.createdBy==mine || isFounder) && task.approvalStatus!="pending" && !pendingReview)ControlTextButton(onClick={model.editTaskDetails(task)},enabled=!state.saving) {Text("修改任务")}
-                ControlTextButton(onClick={deleteTarget=task},enabled=!state.saving && (!pendingReview || isFounder)) {Text("删除任务")}
-            }}
             if(taskIsApproved(task) && !task.deleted) {
-            item {OutlinedCard(Modifier.fillMaxWidth()) {Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text("最新进度说明",style=MaterialTheme.typography.titleMedium)
-                Text(task.progressNote.ifBlank {"尚未反馈进度"},style=MaterialTheme.typography.bodyLarge)
-            }}}
-            if(!ordinaryDetail)item {Hint("当前通过审核申请查看此任务，仅供阅读和处理该申请。") }
-            else if(pendingReview)item {Hint("此任务已有待审申请，处理或撤回后可再次反馈进度。") }
-            else if(!task.isResponsible(state.session?.userId))item {Hint("仅当前责任人可反馈进度，你可以查看任务详情。")}
-            else if(buffer?.taskId==selected) {
+            val canReport=ordinaryDetail && (isFounder || taskDisplayState(task)!="overdue") && task.isResponsible(mine) && taskCanReportProgress(task,state.taskReviewRecords)
+            item {Column(Modifier.fillMaxWidth().inkReadingSurface().padding(horizontal=14.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("最新进度",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                    if(canReport && buffer==null) TextButton(onClick={model.editTask(task)},enabled=!state.saving && !state.taskLoading && state.taskReviewRecordsReady){Text("反馈进度")}
+                }
+                Text(task.progressNote.ifBlank {"尚未反馈进度"})
+                task.milestones.orEmpty().forEach {event->
+                    Row {
+                        Text("●  ",color=MaterialTheme.colorScheme.secondary)
+                        Column {
+                            Text(event.description,style=MaterialTheme.typography.bodyMedium)
+                            val time=runCatching {DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai")).format(Instant.parse(event.at))}.getOrDefault(event.at)
+                            Text(event.actor+" · "+time,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                state.taskReviewRecords.filter {it.taskId==task.id && it.status!="pending" && !(it.operation=="PROGRESS" && it.status=="approved" && !task.milestones.isNullOrEmpty())}.take(3).forEach {record->
+                    Text(reviewOperation(record.operation)+" · "+reviewStatus(record.status)+" · "+record.reviewerName,style=MaterialTheme.typography.bodySmall)
+                }
+            }}
+            if(!reviewing && state.taskNote.taskId==task.id)item {PrivateTaskNote(state,model)}
+            if(!canReport && buffer?.taskId==selected)item {
+                Text("未提交的反馈已保留在本机。")
+                ControlTextButton(onClick={discard=true},enabled=!state.saving){Text("放弃反馈")}
+            }
+            if(canReport && buffer?.taskId==selected) {
+                if(buffer.status=="done") item {Hint("请重新选择进度状态，完成申请由创建人单独提交。")}
                 item {Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text("工作状态",style=MaterialTheme.typography.titleMedium)
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        listOf("todo","doing","done").forEach {status->FilterChip(
+                        listOf("todo","doing").forEach {status->FilterChip(
                             selected=buffer.status==status,onClick={model.changeTaskEditor(status=status)},enabled=!state.saving,
                             label={Text(taskStatusLabel(status))},modifier=Modifier.weight(1f).heightIn(min=48.dp))}
                     }
@@ -196,21 +242,67 @@ import java.time.format.DateTimeFormatter
                 state.taskEditorError?.let {item {Hint(it,true)}}
                 item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     ControlTextButton(onClick={discard=true},enabled=!state.saving) {Text("放弃反馈")}
-                    ControlButton(onClick=model::saveTaskProgress,enabled=!state.saving && !state.taskLoading && state.taskReviewRecordsReady,modifier=Modifier.widthIn(min=112.dp)) {Text(if(state.saving)"提交中…" else "提交进度")}
+                    ControlButton(onClick=model::saveTaskProgress,enabled=buffer.status!="done" && !state.saving && !state.taskLoading && state.taskReviewRecordsReady,modifier=Modifier.widthIn(min=112.dp)) {Text(if(state.saving)"提交中…" else "提交进度")}
                 }}
                 item {Text(if(isFounder)"返回或切换页面会保留输入；本人提交进度直接生效。" else "返回或切换页面会保留输入；进度提交当前直属上级批准后生效。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())}
-            } else if(buffer==null)item {ControlButton(onClick={model.editTask(task)},enabled=!state.saving && !state.taskLoading && state.taskReviewRecordsReady,modifier=Modifier.fillMaxWidth()) {Text("反馈工作进度")}}
+            }
             }
         }
+    }
+    if(task!=null && taskIsApproved(task) && !task.deleted && (buffer?.taskId!=selected || !taskCanReportProgress(task,state.taskReviewRecords))) {
+        val start=task.startAt?.let {runCatching {Instant.parse(it)}.getOrNull()}
+        var started by remember(start){mutableStateOf(start!=null && !start.isAfter(Instant.now()))}
+        LaunchedEffect(start){
+            if(start!=null && !started){
+                kotlinx.coroutines.delay(java.time.Duration.between(Instant.now(),start).toMillis().coerceAtLeast(0)+1)
+                started=true
+            }
+        }
+        val due=task.dueAt?.let {runCatching { Instant.parse(it) }.getOrNull()}
+        var expired by remember(due){mutableStateOf(due!=null && !due.isAfter(Instant.now()))}
+        LaunchedEffect(due){
+            if(due!=null && !expired){
+                kotlinx.coroutines.delay(java.time.Duration.between(Instant.now(),due).toMillis().coerceAtLeast(0)+1)
+                expired=true
+            }
+        }
+        val enabled=!state.saving && !state.taskLoading && !state.taskDetailLoading && !state.developmentPreview
+        Row(Modifier.fillMaxWidth().inkReadingSurface().padding(horizontal=20.dp,vertical=12.dp),
+            verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+            when {
+                expired && task.status!="done" -> Text("任务已过截止时间",Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                reviewing -> {
+                    ControlTextButton(onClick={rejectTarget=task;rejectReason=""},enabled=enabled){Text("退回修改")}
+                    Button(onClick={model.approveTask(task)},enabled=enabled,colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.secondary)){Text("审核通过")}
+                }
+                completionReview -> Text("等待创建人的直属上级审核")
+                task.status=="done" -> Text("✓  已完成  "+(task.lifecycleReviewedAt?.let {dueLabel(it)+" 审核通过"} ?: ""))
+                !started -> Text(if(start==null)"请先设置开始时间" else dueLabel(task.startAt)+" 开始",Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                task.createdBy!=mine -> Text("仅创建人可提交完成申请",style=MaterialTheme.typography.bodySmall)
+                taskHasPendingReview(task,state.taskReviewRecords) -> Text("请先处理待审核申请")
+                else -> {
+                    Text("提交给直属上级审核",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                    Button(onClick={model.requestCompletion(task)},enabled=enabled && state.taskReviewRecordsReady,
+                        colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.secondary),
+                        modifier=Modifier.heightIn(min=48.dp)){Text("✓  完成任务")}
+                }
+            }
+        }
+    }
     }
 }
 @Composable private fun PrivateTaskNote(state: AppState,model: PandoraViewModel) {
     val note=state.taskNote
-    OutlinedCard(Modifier.fillMaxWidth()) {Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Text("我的私密备注",style=MaterialTheme.typography.titleMedium)
-        Text("仅本人可见，保存后可在重新登录时读取。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    var expanded by rememberSaveable(note.taskId){mutableStateOf(note.dirty)}
+    Surface(Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.85f)) {Column(Modifier.padding(horizontal=14.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+            Text("我的私密备注",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            Text("仅本人可见",style=MaterialTheme.typography.bodySmall)
+            TextButton(onClick={expanded=!expanded}){Text(if(expanded)"收起" else "编辑")}
+        }
+        if(!expanded && note.loaded)Text((if(note.dirty)"未保存 · " else "")+note.content.ifBlank {"尚未填写"},maxLines=2,overflow=TextOverflow.Ellipsis)
         if(note.loading)LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(note.loaded) {
+        if(note.loaded && expanded) {
             OutlinedTextField(value=note.content,onValueChange=model::changeTaskNote,enabled=!note.loading,
                 label={Text("任务备注")},minLines=3,supportingText={Text(modifier=Modifier.inkReadingSurface(),text="${note.content.length} / 2000")},modifier=Modifier.fillMaxWidth(),colors=inkFieldColors())
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {

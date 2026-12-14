@@ -41,8 +41,10 @@ import com.projectpandora.app.data.*
             SmallBackButton(onClick={model.screen("day")})
             ControlButton(onClick=model::openDispatch,enabled=!state.saving) {Text("创建任务")}
         }
-        TextButton(onClick={showExample=true},enabled=!state.saving){Text("岗位业务示例") }
-        Text("与我相关的任务",style=MaterialTheme.typography.titleLarge,modifier=Modifier.inkReadingSurface())
+        Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            Text("与我相关的任务",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f).inkReadingSurface())
+            TextButton(onClick={showExample=true},enabled=!state.saving,contentPadding=PaddingValues(0.dp)){Text("岗位业务示例")}
+        }
         OutlinedTextField(query,{query=it},singleLine=true,label={Text("搜索任务或责任人")},modifier=Modifier.fillMaxWidth(),colors=inkFieldColors())
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             listOf("all" to "全部","assigned" to "我负责的","created" to "我创建的").forEach {(key,label)->FilterChip(selected=filter==key,onClick={filter=key},label={Text(label)})}
@@ -53,10 +55,12 @@ import com.projectpandora.app.data.*
         state.taskError?.let {Hint(it,true,onRetry=model::refresh)}
         Text("${tasks.size} 项",style=MaterialTheme.typography.labelSmall,modifier=Modifier.inkReadingSurface())
         if(tasks.isEmpty() && !state.taskLoading)EmptyCard("暂无匹配的任务","只有本人创建或负责的任务会显示在这里。")
-        Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-            LazyColumn(Modifier.width(1010.dp).fillMaxHeight(),contentPadding=PaddingValues(bottom=24.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val nameWidth=(maxWidth.value.toInt()-45-112).coerceAtLeast(108)
+            Box(Modifier.horizontalScroll(rememberScrollState())) {
+            LazyColumn(Modifier.width((767+nameWidth).dp).fillMaxHeight(),contentPadding=PaddingValues(bottom=24.dp)) {
                 item {Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).padding(vertical=12.dp)) {
-                    TaskCell("置顶",45);TaskCell("任务名称",200);TaskCell("截止时间",155);TaskCell("优先级",110);TaskCell("完成情况",110);TaskCell("进度备注",230);TaskCell("负责人",160)
+                    TaskCell("置顶",45);TaskCell("任务名称",nameWidth);TaskCell("截止时间",112);TaskCell("优先级",110);TaskCell("完成情况",110);TaskCell("进度备注",230);TaskCell("负责人",160)
                 }}
                 items(tasks,key={it.id}) {task->
                     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -67,11 +71,12 @@ import com.projectpandora.app.data.*
                                 modifier=Modifier.semantics {contentDescription=(if(pinned)"取消置顶：" else "置顶：")+task.title}) {
                                 Text(if(pinned)"★" else "☆")
                             }
-                        };Column(Modifier.width(200.dp)) {TaskCell(taskDisplayTitle(task)+"\n#${task.id} · 创建人：${task.creatorName}",200);CompactLabelRow(contentTags(state,"task",task.id,task.label),Modifier.padding(start=8.dp,top=4.dp,end=8.dp),compact=true,onClick=if(state.saving)null else model::openTaskLabel)};TaskCell(dueLabel(task.dueAt),155)
+                        };Column(Modifier.width(nameWidth.dp)) {TaskCell(taskDisplayTitle(task)+"\n#${task.id} · 创建人：${task.creatorName}",nameWidth);CompactLabelRow(contentTags(state,"task",task.id,task.label),Modifier.padding(start=8.dp,top=4.dp,end=8.dp),compact=true,onClick=if(state.saving)null else model::openTaskLabel)};TaskCell(dueLabel(task.dueAt).replace(" ","\n"),112)
                         Box(Modifier.width(110.dp).padding(horizontal=8.dp)) {TaskPriorityText(task.priority,onLabel=false)}
                         TaskCell(taskFeedbackLabel(task),110);TaskCell(task.progressNote.ifBlank {"暂无进度说明"},230);TaskCell(task.assigneeName,160)
                     }}
                     HorizontalDivider()
+                }
                 }
             }
         }

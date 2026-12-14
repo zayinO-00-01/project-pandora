@@ -99,6 +99,7 @@ class TaskApprovalTests {
         mvc.perform(get("/api/v1/panels/map").header("Authorization",token(staff))).andExpect(status().isOk()).andExpect(jsonPath("$.companyDispatch.length()").value(10));
         mvc.perform(get("/api/v1/tasks").header("Authorization",token(staff))).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(22));
     }
+    @Autowired com.projectpandora.api.task.TaskRepository tasks;
     @Test void selfTaskCompletionNeedsCurrentManagerAndKeepsInitialApprovalAudit() throws Exception {
         var founder=user("founder",Role.FOUNDER,null);var department=user("department",Role.DEPT_HEAD,founder);
         var manager=user("manager",Role.TEAM_LEAD,department);var next=user("next",Role.TEAM_LEAD,department);
@@ -106,16 +107,15 @@ class TaskApprovalTests {
         long id=read(create(staff,staff).andExpect(status().isCreated())).get("id").asLong();
         var approved=read(decide(manager,id,"approved","initial approval").andExpect(status().isOk()));
         staff.setManagerId(next.getId());users.saveAndFlush(staff);
-        mvc.perform(put("/api/v1/tasks/"+id+"/progress").header("Authorization",token(staff)).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"status\":\"done\",\"progressNote\":\"finished\"}"))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.reviewStatus").value("none")).andExpect(jsonPath("$.status").value("todo"));
-        var review=read(mvc.perform(get("/api/v1/task-reviews").header("Authorization",token(next))).andExpect(status().isOk())).get(0).get("id").asLong();
+        TaskPolicyTestSupport.start(tasks,id);
+        mvc.perform(post("/api/v1/tasks/"+id+"/complete").header("Authorization",token(staff)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.reviewStatus").value("pending_done")).andExpect(jsonPath("$.status").value("todo"));
         for(var forbidden:new UserEntity[]{staff,manager,founder})
-            mvc.perform(put("/api/v1/task-reviews/"+review).header("Authorization",token(forbidden)).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"approved\"}")).andExpect(status().isForbidden());
-        mvc.perform(put("/api/v1/task-reviews/"+review).header("Authorization",token(next)).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"approved\"}")).andExpect(status().isOk());
+            mvc.perform(post("/api/v1/tasks/"+id+"/approve").header("Authorization",token(forbidden))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/tasks/"+id+"/approve").header("Authorization",token(next))).andExpect(status().isOk());
         var completed=read(mvc.perform(get("/api/v1/tasks").header("Authorization",token(staff))).andExpect(status().isOk())).get(0);
         assertThat(completed.get("status").asText()).isEqualTo("done");
-        assertThat(completed.get("reviewStatus").asText()).isEqualTo("none");
+        assertThat(completed.get("reviewStatus").asText()).isEqualTo("approved");
         assertThat(completed.get("reviewedBy").asLong()).isEqualTo(next.getId());
         assertThat(completed.get("reviewedAt")).isEqualTo(approved.get("reviewedAt"));
         assertThat(completed.get("reviewerId")).isEqualTo(approved.get("reviewerId"));

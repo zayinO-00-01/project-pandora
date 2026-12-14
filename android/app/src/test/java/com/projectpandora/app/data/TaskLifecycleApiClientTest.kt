@@ -7,6 +7,19 @@ import org.junit.Test
 
 class TaskLifecycleApiClientTest {
     private val task="""{"id":31,"title":"任务","detail":"说明","priority":"normal","status":"doing","progress":null,"progressNote":"待验收","createdBy":3,"assigneeId":3,"creatorName":"员工","assigneeName":"员工","createdAt":"","updatedAt":"","approvalStatus":"approved","reviewerId":2,"reviewedAt":"2026-10-20T01:00:00Z","reviewStatus":"pending_done","reviewedBy":1,"lifecycleReviewedAt":"2026-10-22T01:00:00Z","deleted":false}"""
+    @Test fun completionUsesDedicatedRouteAndRemainsPending() {
+        MockWebServer().use {server->
+            server.enqueue(MockResponse().setBody(task))
+            server.start()
+            val api=ApiClient(server.url("/").toString())
+            val result=api.requestCompletion(Session(api.server,"token",3,"STAFF",null,"staff"),31)
+            assertEquals("doing",result.status)
+            assertEquals("待审核",taskFeedbackLabel(result))
+            val post=server.takeRequest()
+            assertEquals("POST",post.method)
+            assertEquals("/api/v1/tasks/31/complete",post.path)
+        }
+    }
     @Test fun initialApprovalAndLifecycleAuditStayDistinctAcrossReviewRoutes() {
         MockWebServer().use {server->
             server.enqueue(MockResponse().setBody("[$task]"))
@@ -27,12 +40,13 @@ class TaskLifecycleApiClientTest {
             val reject=server.takeRequest();assertEquals("POST",reject.method);assertEquals("/api/v1/tasks/31/reject",reject.path)
         }
     }
-    @Test fun pendingLifecycleFreezesProgressButCompletedTaskCanReopen() {
+    @Test fun pendingAndCompletedTasksFreezeProgress() {
         val pending=com.google.gson.Gson().fromJson(task,DispatchTask::class.java)
         assertFalse(taskCanReportProgress(pending))
         assertFalse(taskCanReportProgress(pending.copy(reviewStatus="pending_change")))
         assertFalse(taskCanReportProgress(pending.copy(reviewStatus="pending_delete")))
-        assertTrue(taskCanReportProgress(pending.copy(reviewStatus="approved",status="done")))
+        assertEquals("待审核",taskFeedbackLabel(pending))
+        assertFalse(taskCanReportProgress(pending.copy(reviewStatus="approved",status="done")))
         assertFalse(taskCanReportProgress(pending.copy(approvalStatus="pending")))
     }
     @Test fun rejectionRequiresAReasonBeforeSendingRequest() {
