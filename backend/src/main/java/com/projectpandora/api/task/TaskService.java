@@ -45,11 +45,12 @@ public class TaskService {
         var expiryHistory = events.findByTaskIdAndEventTypeOrderByIdDesc(id, TaskEventEntity.APPROVAL_EXPIRED).stream()
             .map(event -> new TaskResponse.ApprovalExpiry(event.getCreatedAt(), event.getNote())).toList();
         var history=events.findTop12ByTaskIdAndEventTypeInOrderByIdDesc(id,
-                List.of("completion_requested","completion_approved","completion_rejected","progress_approved","progress_direct"))
+                List.of("completion_requested","completion_direct","completion_approved","completion_rejected","progress_approved","progress_direct"))
             .stream().map(event -> new TaskResponse.Milestone(event.getCreatedAt(),
                 users.findById(event.getActorId()).map(TaskService::displayName).orElse("原成员"),
                 switch(event.getEventType()) {
                     case "completion_requested" -> "提交完成申请";
+                    case "completion_direct" -> "创始人直接完成任务";
                     case "completion_approved" -> "审核通过，任务已完成";
                     case "completion_rejected" -> "退回修改："+event.getNote();
                     case "progress_direct" -> "更新了任务进度";
@@ -263,8 +264,18 @@ public class TaskService {
             throw new ApiException(409,"当前任务不能申请完成");
         if(task.getStartAt()==null || task.getStartAt().isAfter(Instant.now()))
             throw new ApiException(409,"请先设置开始时间并等待任务开始");
-        var manager=reviewer(task.getCreator());
         requireLiveReview(task,null);
+        if (me.getRole() == Role.FOUNDER) {
+            task.updateProgress("done", 100, task.getProgressNote());
+            task.setReviewStatus("none");
+            task.setReviewReason(null);
+            task.setReviewedBy(null);
+            task.setLifecycleReviewedAt(Instant.now());
+            logEvent(id, "completion_direct", me.getId(), "创始人直接完成任务");
+            notifyParticipants(task, me.getId(), "task", "任务已完成", "创始人已完成任务「" + task.getTitle() + "」。");
+            return TaskResponse.from(tasks.saveAndFlush(task));
+        }
+        var manager=reviewer(task.getCreator());
         task.setReviewStatus("pending_done");
         task.setReviewReason(null);
         task.setReviewedBy(null);

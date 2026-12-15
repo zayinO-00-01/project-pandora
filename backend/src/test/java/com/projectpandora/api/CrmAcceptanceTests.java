@@ -152,7 +152,10 @@ class CrmAcceptanceTests {
         var participant = user("workspace-participant", Role.STAFF, head);
         long customer = companyFor(founder, "青禾演示企业", "19900000021", owner);
         var input = service(customer, "VISIT", participant.getId());
+        crm(owner, "POST", "/services", input, 400);
+        allow(founder, customer, participant);
         long first = crm(owner, "POST", "/services", input, 201).path("service").path("id").asLong();
+        crm(founder, "DELETE", "/customers/" + customer + "/viewers/" + participant.getId(), null, 204);
         crm(head, "GET", "/customers/" + customer, null, 404);
         crm(participant, "GET", "/services/" + first, null, 404);
         crm(owner, "PUT", "/customers/" + customer + "/viewers/" + other.getId(), null, 403);
@@ -282,6 +285,23 @@ class CrmAcceptanceTests {
         assertThat(refunded.path("uses").size()).isEqualTo(1);
         crm(operator, "GET", "/admin/shop-cash", null, 403);
         crm(operator, "POST", "/orders/" + orderId + "/uses", Map.of("serviceId", complete(operator, customer, "SHOW")), 409);
+    }
+
+    @Test void receptionRequiresCustomerAccessBeforeAssigningOrChangingCustomer() throws Exception {
+        var founder = user("assign-founder", Role.FOUNDER, null);
+        var staff = user("assign-staff", Role.STAFF, founder);
+        long first = companyFor(founder, "接待甲方", "19900000092");
+        long second = companyFor(founder, "接待乙方", "19900000093");
+        var input = service(first, "VISIT", staff.getId());
+        var error = crm(founder, "POST", "/services", input, 400);
+        assertThat(error.toString()).contains("assign-staff", "客户可见权限");
+        assertThat(call(staff, "GET", "/notifications", null, 200).path("items").isEmpty()).isTrue();
+        allow(founder, first, staff);
+        long id = crm(founder, "POST", "/services", input, 201).path("service").path("id").asLong();
+        var changed = new HashMap<>(service(second, "VISIT", staff.getId()));
+        changed.put("description", "新客户安排");
+        crm(founder, "PUT", "/services/" + id, changed, 400);
+        assertThat(crm(staff, "GET", "/services/" + id, null, 200).path("service").path("customerId").asLong()).isEqualTo(first);
     }
 
     @Test void founderNotifiesOnlyChangedGrantsAndNewParticipants() throws Exception {

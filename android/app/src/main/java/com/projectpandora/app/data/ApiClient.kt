@@ -215,7 +215,12 @@ class ApiClient(address: String) {
     fun requestCompletion(session: Session,id: Long): DispatchTask {
         require(id>0) {"无效的任务编号"}
         val result: DispatchTask=request("/tasks/$id/complete","POST",emptyMap<String,String>(),session,DispatchTask::class.java)
-        if(result.id!=id || result.reviewStatus!="pending_done" || result.status=="done")
+        val valid = if (session.role == "FOUNDER") {
+            result.status == "done" && result.reviewStatus == "none" && result.progress == 100
+        } else {
+            result.reviewStatus == "pending_done" && result.status != "done"
+        }
+        if (result.id != id || result.createdBy != session.userId || !valid)
             throw ApiException(502,"完成申请响应不一致，请刷新确认")
         return result
     }

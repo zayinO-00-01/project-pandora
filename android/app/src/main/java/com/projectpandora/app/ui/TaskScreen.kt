@@ -276,12 +276,12 @@ import java.time.format.DateTimeFormatter
                     Button(onClick={model.approveTask(task)},enabled=enabled,colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.secondary)){Text("审核通过")}
                 }
                 completionReview -> Text("等待创建人的直属上级审核")
-                task.status=="done" -> Text("✓  已完成  "+(task.lifecycleReviewedAt?.let {dueLabel(it)+" 审核通过"} ?: ""))
+                task.status=="done" -> Text("✓  已完成  "+(task.lifecycleReviewedAt?.let {dueLabel(it) + if (task.reviewStatus == "approved") " 审核通过" else ""} ?: ""))
                 !started -> Text(if(start==null)"请先设置开始时间" else dueLabel(task.startAt)+" 开始",Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
                 task.createdBy!=mine -> Text("仅创建人可提交完成申请",style=MaterialTheme.typography.bodySmall)
                 taskHasPendingReview(task,state.taskReviewRecords) -> Text("请先处理待审核申请")
                 else -> {
-                    Text("提交给直属上级审核",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                    Text(if(isFounder) "直接完成，无需审核" else "提交给直属上级审核",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                     Button(onClick={model.requestCompletion(task)},enabled=enabled && state.taskReviewRecordsReady,
                         colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.secondary),
                         modifier=Modifier.heightIn(min=48.dp)){Text("✓  完成任务")}

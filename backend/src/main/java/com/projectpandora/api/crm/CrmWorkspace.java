@@ -378,12 +378,15 @@ class CrmWorkspace {
         db.write("INSERT INTO crm_service_events (service_id,customer_id,actor_id,event_type,detail,recorded_at) VALUES (?,?,?,?,?,?)",
             id, customerId, scope.id(), type, text, now());
     }
-    private Set<Long> participants(Scope scope, Long serviceId, Set<Long> ids) {
+    private Set<Long> participants(Scope scope, long customerId, Set<Long> ids, Set<Long> prior) {
         var people = ids == null ? Set.<Long>of() : ids;
         if (people.size() > 30 || people.stream().anyMatch(Objects::isNull)) throw bad("最多选择 30 位有效参与人");
-        var prior = serviceId == null ? List.<Long>of() :
-            db.values(Long.class, "SELECT user_id FROM crm_service_members WHERE service_id=?", serviceId);
-        people.stream().filter(id -> !prior.contains(id)).forEach(scope::active);
+        if (prior.containsAll(people)) return people;
+        var viewers = Set.copyOf(db.values(Long.class, "SELECT user_id FROM crm_customer_visibility WHERE customer_id=?", customerId));
+        var missing = people.stream().filter(id -> !prior.contains(id))
+            .filter(id -> scope.active(id).getRole() != Role.FOUNDER && !viewers.contains(id))
+            .map(scope::name).sorted().toList();
+        if (!missing.isEmpty()) throw bad(String.join("、", missing) + "尚无客户可见权限，请先由创始人授权。");
         return people;
     }
     private void saveParticipants(long id, Set<Long> people) {
@@ -424,7 +427,9 @@ class CrmWorkspace {
             checkServiceCustomer(scope, all, input.customerId());
         if (input.kind() == null || !SERVICE_KINDS.contains(input.kind())) throw bad("请选择业务类型");
         var date = scheduled(input.scheduledAt());
-        var people = participants(scope, id, input.participantIds());
+        var existing = previous != null && previous.customerId() == input.customerId()
+            ? all.participants().getOrDefault(id, Set.of()) : Set.<Long>of();
+        var people = participants(scope, input.customerId(), input.participantIds(), existing);
         String text = required(input.description(), 2000, "服务说明");
         if (id == null) {
             id = db.insert("""
@@ -444,7 +449,6 @@ class CrmWorkspace {
         }
         saveParticipants(id, people);
         if (scope.founder()) {
-            var existing = all.participants().getOrDefault(id, Set.of());
             var time = date.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
             for (long person : people) {
                 if (person == scope.id() || existing.contains(person)) continue;

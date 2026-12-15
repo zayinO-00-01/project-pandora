@@ -869,7 +869,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
                 mutable.update {s->s.copy(saving=false,tasks=s.tasks.map {if(it.id==result.id)result else it},
                     selectedTaskDetail=if(s.selectedTaskId==result.id)result else s.selectedTaskDetail,
                     reviews=s.reviews.filterNot {it.id==result.id},notice=when(decision) {
-                        TaskDecision.REQUEST_COMPLETION -> "完成申请已提交，等待直属上级审核。"
+                        TaskDecision.REQUEST_COMPLETION -> if (result.status == "done") "任务已完成。" else "完成申请已提交，等待直属上级审核。"
                         TaskDecision.APPROVE -> "已通过审核。"
                         TaskDecision.REJECT -> "已驳回。"
                     })}
