@@ -9,6 +9,10 @@ internal data class CrmCustomer(
     val allowedFields: Set<String> = emptySet(), val grantEndsAt: String? = null, val grantRemainingMillis: Long? = null,
 )
 internal data class CrmCustomerInput(val kind: String, val name: String, val contactName: String, val phone: String, val companyName: String, val cooperation: String, val gender: String, val idNumber: String, val email: String, val jobTitle: String)
+internal fun CrmCustomer?.formInput(name: String, phone: String, company: String, cooperation: String,
+                                    gender: String, identity: String, email: String, job: String) =
+    CrmCustomerInput(this?.kind ?: "PERSON", name, this?.contactName.orEmpty(), phone, company, cooperation, gender, identity, email, job)
+
 internal data class CrmCustomerDetail(val customer: CrmCustomer, val services: List<CrmService>)
 internal data class CrmService(
     val id: Long, val customerId: Long, val customerName: String, val owner: CrmMember, val kind: String, val status: String,

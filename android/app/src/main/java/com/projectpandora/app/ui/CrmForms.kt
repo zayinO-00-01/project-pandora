@@ -94,7 +94,7 @@ internal fun CrmCustomerForm(initial: CrmCustomer?, busy: Boolean, error: String
     var job by rememberSaveable {mutableStateOf(initial?.jobTitle.orEmpty())}
     var cooperation by rememberSaveable {mutableStateOf(initial?.cooperation ?: "POTENTIAL")}
     CrmDialog("客户资料",busy,error,name.isNotBlank()&&company.isNotBlank(),dismiss,
-        {submit(CrmCustomerInput("PERSON",name,"",phone,company,cooperation,gender,identity,email,job))}) {
+        {submit(initial.formInput(name,phone,company,cooperation,gender,identity,email,job))}) {
         CrmField(name,"姓名",120,!busy){name=it}
         CrmField(company,"所属公司",120,!busy){company=it}
         CrmPicker("合作状态",if(cooperation=="PARTNER")"已合作" else "潜在合作",listOf("POTENTIAL" to "潜在合作","PARTNER" to "已合作"),!busy){cooperation=it}

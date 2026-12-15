@@ -3,6 +3,14 @@ import com.google.gson.Gson
 import org.junit.Assert.*
 import org.junit.Test
 class CrmCustomerCompatibilityTest {
+ @Test fun phoneEditPreservesCompanyAndContact() {
+  val customer=CrmCustomer(7,"COMPANY","Pandora","Lee","13812345678",true).forDisplay("FOUNDER")
+  val input=customer.formInput(customer.name,"13912345678","Pandora",customer.cooperation,customer.gender,"","","")
+  assertEquals("COMPANY",input.kind)
+  assertEquals("Lee",input.contactName)
+  assertEquals("13912345678",input.phone)
+ }
+
  @Test fun oldServerMissingFieldsDoesNotCrashCompanyGrouping() {
   val old=Gson().fromJson("""{"id":1,"kind":"PERSON","name":"测试","contactName":"","phone":"13812345678","editable":true}""",CrmCustomer::class.java)
   val founder=old.forDisplay("FOUNDER")
