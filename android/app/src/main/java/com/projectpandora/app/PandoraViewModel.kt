@@ -384,7 +384,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         val me=state.value.session ?: return
         val previous=store.dispatchBuffer(me)
         if(previous!=null && (previous.title.isNotBlank() || previous.detail.isNotBlank() || previous.taskId!=null)) {
-            openDispatch();mutable.update{it.copy(notice="已有未保存草稿，已为你保留，请先处理草稿再使用示例。")};return
+            openDispatch();mutable.update{it.copy(notice="已有未保存草稿，已为你保留，请先处理草稿再使用模板。")};return
         }
         openDispatch();changeDispatch(title=title,detail=detail)
     }

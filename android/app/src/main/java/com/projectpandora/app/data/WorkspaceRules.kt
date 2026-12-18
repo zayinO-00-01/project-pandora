@@ -121,14 +121,20 @@ fun relatedTasks(tasks: List<DispatchTask>,userId: Long): List<DispatchTask> = o
 
 fun directoryAssignees(contacts: List<DirectoryContact>): List<UserSummary> = contacts.filter {it.role in AppRoles.business}.distinctBy {it.id}.map {UserSummary(it.id,it.username,it.displayName,it.role)}
 
-fun taskDisplayTitle(task: DispatchTask)=if(task.detail.orEmpty().startsWith("演示任务：")) "${task.title}（演示 · ${task.creatorName} · #${task.id}）" else task.title
+fun taskDisplayTitle(task: DispatchTask)=if(task.detail.orEmpty().startsWith("演示任务：")) "${task.title}（${task.creatorName} · #${task.id}）" else task.title
 fun personalTaskMatch(task: DispatchTask,userId: Long,filter: String)=when(filter){"created"->task.createdBy==userId;"assigned"->task.isResponsible(userId);else->task.createdBy==userId || task.isResponsible(userId)}
 
-private val legacyExampleTitles=setOf("梳理本周交付清单","完成客户需求核对","整理接口联调记录","跟进质量问题修复","提交阶段进展说明","复核测试用例边界","核对验收演示流程","整理下周工作计划","确认资料归档目录","评审任务拆分方案","补充历史工作记录","准备中期验收材料")
-fun isLegacyTaskExample(task: DispatchTask)=task.detail.orEmpty().startsWith("演示任务：") && task.createdBy==task.assigneeId && task.responsibleIds().size==1 && legacyExampleTitles.any{task.title.orEmpty().endsWith(" · $it")}
+private val legacyExampleTitles=setOf("梳理本周交付清单","完成客户需求核对","整理接口联调记录","跟进质量问题修复","提交阶段进展说明","复核测试用例边界","核对验收演示流程","整理下周工作计划","确认资料归档目录","评审任务拆分方案","补充历史工作记录","准备中期验收材料","核对项目验收流程","准备阶段汇报材料")
+fun isLegacyTaskExample(task: DispatchTask): Boolean {
+ if(task.createdBy!=task.assigneeId || task.responsibleIds().size!=1) return false
+ val title=task.title.orEmpty().substringAfterLast(" · ","")
+ if(title !in legacyExampleTitles) return false
+ val detail=task.detail.orEmpty()
+ return detail.startsWith("演示任务：") || detail.startsWith("任务内容：$title。\n目标：明确交付范围，记录过程与结果。")
+}
 fun roleTaskExample(role: String): Pair<String,String> = when(role) {
- "FOUNDER"->"确认12月商城与演出业务的资源优先级" to "业务示例：梳理两块业务的资源冲突、预算边界和审批人，输出一页决策清单。"
- "DEPT_HEAD"->"复核企业参访方案：接待预算、人员与交付日期" to "业务示例：核对接待方案的预算、岗位分工和关键日期，列出待确认事项。"
- "TEAM_LEAD"->"安排周六沙龙接待分工：签到、摄影与回访" to "业务示例：形成接待分工表，明确每项工作的责任人、完成时刻及交接方式。"
- else->"核对商城DEMO-ORDER-001的收货信息与实付金额" to "业务示例：使用虚构订单编号演练核对流程，输出信息差异清单；不创建真实订单，不自动入账或核销权益。"
+ "FOUNDER"->"确认12月商城与演出业务的资源优先级" to "梳理两块业务的资源冲突、预算边界和审批人，输出一页决策清单。"
+ "DEPT_HEAD"->"复核企业参访方案：接待预算、人员与交付日期" to "核对接待方案的预算、岗位分工和关键日期，列出待确认事项。"
+ "TEAM_LEAD"->"安排周六沙龙接待分工：签到、摄影与回访" to "形成接待分工表，明确每项工作的责任人、完成时刻及交接方式。"
+ else->"核对商城订单的收货信息与实付金额" to "核对收货地址、联系方式与付款明细，登记差异并跟进处理结果。"
 }

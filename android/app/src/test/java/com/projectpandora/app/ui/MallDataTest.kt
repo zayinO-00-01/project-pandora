@@ -3,32 +3,45 @@ package com.projectpandora.app.ui
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayOutputStream
-import java.time.LocalDateTime
+import com.projectpandora.app.data.*
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.MockResponse
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 
 class MallDataTest {
     private val sale=Sale("客户A & B","大米",1,69,19,800,null,"微信支付")
-    private val time=LocalDateTime.parse(sale.time)
-    @Test fun pendingAndRefundAreIdempotent() {
-        val w=Wallet().place(sale)
-        assertEquals(11800,w.available()); assertEquals(800,w.frozen())
-        val paid=w.update(sale.id,"已完成",time.plusMinutes(14))
-        assertEquals(11800,paid.available()); assertEquals(0,paid.frozen())
-        val refund=paid.update(sale.id,"已退款")
-        assertEquals(12600,refund.available()); assertEquals(refund,refund.update(sale.id,"已退款"))
+    private val snapshot="""{"available":11800,"earned":12600,"frozen":800,"revision":1,"demo":true,"addresses":[],"ledger":[],"gifts":[{"id":1,"stock":7,"name":"大米","price":69,"points":1200,"mixed":800,"cash":19,"category":"粮油日用"}],"orders":[]}"""
+    @Test fun retriesSendSameOrderIdWithoutClientPrices() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(503));server.enqueue(MockResponse().setBody(snapshot));server.start()
+            val api=ApiClient(server.url("/").toString()); val session=Session(api.server,"test",7,"STAFF",null,"staff")
+            val order=MallWrite("/orders",productId=1,count=1,method="支付宝")
+            val failure=runCatching { api.mall(session,null,order) }.exceptionOrNull()
+            assertEquals(503,(failure as ApiException).status)
+            val result=api.mall(session,null,order)
+            assertEquals(11800L,result.available);assertEquals(7,result.gifts.single().stock)
+            val first=server.takeRequest();val second=server.takeRequest()
+            assertEquals("/api/v1/mall/orders",first.path);assertEquals("POST",first.method)
+            val text=first.body.readUtf8();assertEquals(text,second.body.readUtf8())
+            assertTrue(text.contains(order.requestId));assertFalse(text.contains("points"))
+        }
     }
-    @Test fun cannotPayAtTimeoutOrAfterCancellation() {
-        val w=Wallet().place(sale)
-        val late=w.update(sale.id,"已完成",time.plusMinutes(15))
-        assertEquals("已超时",late.orders.single().state); assertEquals(12600,late.available())
-        val cancel=w.update(sale.id,"已取消")
-        assertEquals(cancel,cancel.update(sale.id,"已完成")); assertEquals(12600,cancel.available())
+    @Test fun serverFailureNeverCreatesASampleBalance() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("{}"));server.start()
+            val api=ApiClient(server.url("/").toString());val session=Session(api.server,"test",7,"STAFF",null,"staff")
+            assertTrue(runCatching {api.mall(session,null)}.isFailure)
+        }
     }
-    @Test fun pointsOnlyAndInsufficientBalance() {
-        val w=Wallet().place(sale.copy(cash=0,points=1200))
-        assertEquals(11400,w.available()); assertEquals("已完成",w.orders.single().state)
-        assertTrue(runCatching { Wallet().place(sale.copy(points=12601)) }.isFailure)
+    @Test fun customerScopeAndRefundAreExplicit() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(snapshot));server.start()
+            val api=ApiClient(server.url("/").toString());val session=Session(api.server,"test",7,"FOUNDER",null,"founder")
+            api.mall(session,28L,MallWrite("/orders/PD123/refund"))
+            val call=server.takeRequest();assertEquals("/api/v1/mall/orders/PD123/refund?customerId=28",call.path)
+            assertEquals("Bearer test",call.getHeader("Authorization"))
+        }
     }
     @Test fun founderExportMatchesOrderTemplate() {
         val out=ByteArrayOutputStream()

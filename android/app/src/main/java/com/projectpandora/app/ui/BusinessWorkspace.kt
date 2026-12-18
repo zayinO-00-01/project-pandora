@@ -36,18 +36,18 @@ import com.projectpandora.app.data.*
 
 private data class BusinessExample(val id: String,val kind: String,val title: String,val subtitle: String,val detail: String)
 private val businessExamples=listOf(
-    BusinessExample("customer-1","客户与会员","星河科技","企业客户 · 参访与沙龙","联系人：示例陈女士\n业务负责人：示例客户运营\n近期业务：秋季企业参访\n跟进记录：已确认参加意向，待确认人数。"),
-    BusinessExample("customer-2","客户与会员","林女士","个人会员 · 商城与演出","会员类型：年度会员（示例）\n资格：有效\n演出年卡：剩余 6 次（示例）\n近期参与：会员沙龙\n待服务：权益使用说明回访。"),
-    BusinessExample("service-1","权益与服务","会员权益使用回访","林女士 · 待确认","服务内容：说明会员权益和年卡使用方式。\n关联业务：会员服务\n本次确认只用于界面演示。"),
-    BusinessExample("service-2","权益与服务","企业参访接待确认","星河科技 · 待确认","服务内容：确认参访人数、路线与现场接待。\n关联业务：企业参访\n本次确认只用于界面演示。"),
+    BusinessExample("customer-1","客户与会员","星河科技","企业客户 · 参访与沙龙","联系人：陈女士\n业务负责人：客户运营\n近期业务：秋季企业参访\n跟进记录：已确认参加意向，待确认人数。"),
+    BusinessExample("customer-2","客户与会员","林女士","个人会员 · 商城与演出","会员类型：年度会员\n资格：有效\n演出年卡：剩余 6 次\n近期参与：会员沙龙\n待服务：权益使用说明回访。"),
+    BusinessExample("service-1","权益与服务","会员权益使用回访","林女士 · 待确认","服务内容：说明会员权益和年卡使用方式。\n关联业务：会员服务"),
+    BusinessExample("service-2","权益与服务","企业参访接待确认","星河科技 · 待确认","服务内容：确认参访人数、路线与现场接待。\n关联业务：企业参访"),
 )
 
 @Composable private fun PreviewNotice() {
     Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.small,modifier=Modifier.fillMaxWidth()) {
-        Text("新业务功能预览 · 以下为示例数据",style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(10.dp))
+        Text("客户与服务",style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(10.dp))
     }
 }
-@Composable private fun BusinessRow(title: String,subtitle: String,onClick: ()->Unit) {
+@Composable internal fun BusinessRow(title: String,subtitle: String,onClick: ()->Unit) {
     Surface(onClick=onClick,color=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.onSurface,
         shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().panelOutline()) {
         Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -84,7 +84,7 @@ private val businessExamples=listOf(
     }
 }
 
-@Composable internal fun StandaloneBusinessScreen(state: AppState,onRefreshChanged: ((()->Unit)?)->Unit,onService:(Long)->Unit,openRecords: (Int)->Unit) {
+@Composable internal fun StandaloneBusinessScreen(state: AppState,onRefreshChanged: ((()->Unit)?)->Unit,onService:(Long)->Unit,onCustomer:(Long)->Unit,openRecords: (Int)->Unit) {
     var category by rememberSaveable {mutableStateOf("")}
     var query by rememberSaveable {mutableStateOf("")}
     var selectedId by rememberSaveable {mutableStateOf<String?>(null)}
@@ -99,6 +99,7 @@ private val businessExamples=listOf(
     }
     val preview=state.developmentPreview
     val scope=rememberCoroutineScope()
+    var data by remember {mutableStateOf<CrmDashboard?>(null)}
     var records by remember {mutableStateOf<List<BusinessRecord>>(emptyList())}
     var loaded by remember {mutableStateOf(preview)}
     var busy by remember {mutableStateOf(false)}
@@ -110,12 +111,14 @@ private val businessExamples=listOf(
         busy=true;error=null
         try {
             val client=requireNotNull(api)
-            services=withContext(Dispatchers.IO){client.crmServices(session)}
+            val result=withContext(Dispatchers.IO){client.crmDashboard(session)}
+            data=result
+            services=result.services
             loaded=true
             records=withContext(Dispatchers.IO){client.businessRecords(session)}
         }
         catch(e: kotlinx.coroutines.CancellationException){throw e}
-        catch(e: Exception){error=failure(e)}
+        catch(e: Exception){data=null;services=emptyList();records=emptyList();loaded=false;error=failure(e)}
         finally {busy=false}
     }}
     DisposableEffect(busy,preview) {
@@ -128,13 +131,15 @@ private val businessExamples=listOf(
         runCatching {java.time.LocalDateTime.parse(row.scheduledAt)}.getOrNull()?.let {it to row}
     }.sortedBy {it.first}
     fun isConfirmed(entry: BusinessExample)=if(preview)confirmed[entry.id]==true else records.any {it.id.toString()==entry.id && it.status=="confirmed"}
+    val follow=services.filter {it.status=="PENDING" && it.customerId in data?.followCustomerIds.orEmpty()}.distinctBy {it.customerId}
+    val awaiting=services.filter {it.id in data?.pendingServiceIds.orEmpty()}
     val selected=examples.firstOrNull {it.id==selectedId}
     BackHandler(enabled=category.isNotEmpty()) {category="";query=""}
     Column(Modifier.fillMaxSize().then(motion)) {
         LazyColumn(Modifier.weight(1f).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=6.dp,bottom=24.dp)) {
                 val dashboard=category.isEmpty() && query.isBlank()
                 if(category.isNotEmpty())item {Text(category,style=MaterialTheme.typography.titleMedium,modifier=Modifier.inkReadingSurface())}
-                if(preview)item {Text("示例数据 · 本地预览",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())}
+                if(preview)item {Text("业务概览",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())}
                 if(busy)item {LinearProgressIndicator(Modifier.fillMaxWidth())}
                 error?.let {message->item {Hint(message,true,onRetry={reload()})}}
                 if(!dashboard)item {Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -143,13 +148,6 @@ private val businessExamples=listOf(
                 }}
                 if(category.isNotEmpty())item {
                     SmallBackButton(onClick={category="";query=""})
-                    Text(when(category) {
-                        "客户档案" -> "客户资料与会员记录。"
-                        "会员管理" -> "按客户记录中的“会员”文字筛选。"
-                        "演出年卡" -> "按客户记录中的“年卡”文字筛选。"
-                        "权益记录", "服务跟进" -> "显示权益与服务类业务记录。"
-                        else -> "按业务类型及记录文字筛选。"
-                    },style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if(dashboard) {
                     item {BusinessEntryGrid { when(it) {
@@ -160,13 +158,60 @@ private val businessExamples=listOf(
                     } }}
                     if(loaded)item {BusinessSectionTitle("我的待办","查看全部") {category="待办事项"}}
                     if(loaded)item {Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        BusinessTodoTile("待跟进客户",examples.count {it.kind=="客户与会员"},false,Modifier.weight(1f)) {if(preview)category="客户档案" else openRecords(0)}
-                        BusinessTodoTile("待确认服务",examples.count {it.kind=="权益与服务" && !isConfirmed(it)},true,Modifier.weight(1f)) {category="待确认服务"}
+                        BusinessTodoTile("待跟进客户",if(preview)examples.size else follow.size,false,Modifier.weight(1f)) {category="待跟进客户"}
+                        BusinessTodoTile("待确认服务",if(preview)0 else awaiting.size,true,Modifier.weight(1f)) {category="待确认服务"}
                     }}
                     item {BusinessSectionTitle("近期活动","全部活动") {if(preview)category="权益记录" else openRecords(1)}}
                 }
                 val kinds=mapOf("演出活动" to "SHOW","企业参访" to "VISIT","沙龙活动" to "SALON")
-                if(dashboard || category in kinds) {
+                if(!preview && category in listOf("会员管理","演出年卡")) {
+                    val product=if(category=="会员管理")"MEMBERSHIP" else "ANNUAL_CARD"
+                    val rows=data?.entitlements.orEmpty().filter {it.order.product==product &&
+                        (it.customerName+it.order.plan.orEmpty()+it.order.entitlementStatus.orEmpty()).contains(query.trim(),true)}
+                    if(rows.isEmpty() && !busy)item { Text("暂无匹配权益") }
+                    items(rows,key={"benefit/${it.order.id}"}) { entry ->
+                        val o=entry.order
+                        BusinessRow(entry.customerName+" · "+(o.plan ?: category)+" · "+o.entitlementStatus,
+                            listOfNotNull(o.benefit,o.remaining?.let {"剩余 $it/${o.quota} 次"},o.expiresOn?.let {"到期日 $it（不含）"}).joinToString("  ")) {onCustomer(entry.customerId)}
+                        if(o.entitlementStatus=="待确认类型" && data?.canAssignPlan==true) Row {
+                            listOf("JOY" to "悦享 · 半年3次","PREMIUM" to "尊享 · 一年6次").forEach { (code,title) ->
+                                TextButton(enabled=!busy,onClick={scope.launch {
+                                    busy=true
+                                    try {withContext(Dispatchers.IO){requireNotNull(api).assignPlan(session,o.id,code)}}
+                                    catch(e:Exception){error=failure(e);return@launch} finally{busy=false}
+                                    reload()
+                                }}) {Text(title)}
+                            }
+                        }
+                    }
+                } else if(!preview && category in listOf("待办事项","待跟进客户","待确认服务","服务跟进")) {
+                    val people=if(category=="待办事项" || category=="待跟进客户") follow.filter {it.customerName.contains(query.trim(),true)} else emptyList()
+                    val rows=when(category){
+                        "待跟进客户" -> emptyList()
+                        "服务跟进" -> services.filter {it.status=="PENDING"}
+                        else -> awaiting
+                    }.filter {(it.customerName+it.owner.name+it.description).contains(query.trim(),true)}.sortedBy {it.scheduledAt}
+                    if(people.isNotEmpty())item {Text("待跟进客户 · ${people.size}")}
+                    items(people,key={"customer/${it.customerId}"}) {row->BusinessRow(row.customerName,"查看服务与跟进记录"){onCustomer(row.customerId)}}
+                    if(category=="待办事项" && rows.isNotEmpty())item {Text("待确认服务 · ${rows.size}")}
+                    items(rows,key={"pending/${it.id}"}) {row->
+                        val confirmed=row.id in data?.confirmedServiceIds.orEmpty()
+                        BusinessRow(row.customerName+" · "+crmServiceKinds[row.kind].orEmpty()+if(confirmed)" · 已确认" else " · 待确认",
+                            crmTime(row.scheduledAt)+"  "+row.owner.name+"\n"+row.description){onService(row.id)}
+                        if(!confirmed && (row.editable || session.role=="FOUNDER")) TextButton(enabled=!busy,onClick={scope.launch {
+                            busy=true
+                            try {withContext(Dispatchers.IO){requireNotNull(api).confirmArrangement(session,row.id)}}
+                            catch(e:Exception){error=failure(e);return@launch} finally{busy=false}
+                            reload()
+                        }}) {Text("确认安排")}
+                    }
+                    if(people.isEmpty() && rows.isEmpty() && !busy)item {Text("暂无匹配记录")}
+                    if(category=="服务跟进") {
+                        val history=examples.filter {it.kind=="权益与服务" && (it.title+it.subtitle).contains(query.trim(),true)}
+                        if(history.isNotEmpty())item { Text("历史服务") }
+                        items(history,key={"legacy/${it.id}"}) {e-> BusinessRow(e.title,if(isConfirmed(e))"已确认" else e.subtitle){selectedId=e.id} }
+                    }
+                } else if(dashboard || category in kinds) {
                     val entries=if(dashboard)activities.filter {it.second.status=="PENDING" && !it.first.toLocalDate().isBefore(today())}.take(5)
                         else activities.filter {(_,service)->service.kind==kinds[category] && (service.customerName+service.owner.name+service.description).contains(query.trim(),true)}
                     items(entries,key={"service/"+it.second.id}) {(date,row)->
@@ -179,7 +224,7 @@ private val businessExamples=listOf(
                     (query.isBlank() || (entry.title+entry.subtitle+entry.detail).contains(query.trim(),true))
                 }
                 items(visible,key={it.id}) {entry->
-                    BusinessRow(entry.title,entry.subtitle+if(isConfirmed(entry))if(preview)" · 已确认（演示）" else " · 已确认" else "") {selectedId=entry.id}
+                    BusinessRow(entry.title,entry.subtitle+if(isConfirmed(entry))" · 已确认" else "") {selectedId=entry.id}
                 }
                 if(visible.isEmpty())item {Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth()) {
                     Text(if(!loaded)if(busy)"正在读取业务数据…" else "尚未读取业务数据，请重试" else "暂无匹配记录",modifier=Modifier.padding(24.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -188,7 +233,7 @@ private val businessExamples=listOf(
         }
     }
     selected?.let {entry->AlertDialog(onDismissRequest={if(!busy)selectedId=null},title={Text(entry.title)},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        if(preview)Text("示例数据",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.secondary)
+        if(preview)Text("业务详情",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.secondary)
         Text(entry.detail)
 
         error?.let {Text(it,color=MaterialTheme.colorScheme.error)}
@@ -203,7 +248,7 @@ private val businessExamples=listOf(
             } catch(e: kotlinx.coroutines.CancellationException){throw e}
             catch(e: Exception){error=failure(e)} finally {busy=false}
         }
-    }) {Text(if(entry.kind=="权益与服务" && !isConfirmed(entry))if(preview)"确认服务（演示）" else "确认服务" else "关闭")}},dismissButton={if(entry.kind=="权益与服务")ControlTextButton(enabled=!busy,onClick={selectedId=null}) {Text("取消")}})}
+    }) {Text(if(entry.kind=="权益与服务" && !isConfirmed(entry))"确认服务" else "关闭")}},dismissButton={if(entry.kind=="权益与服务")ControlTextButton(enabled=!busy,onClick={selectedId=null}) {Text("取消")}})}
 
 
 }
@@ -213,7 +258,7 @@ private val businessExamples=listOf(
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             Text("我的工作提醒",style=MaterialTheme.typography.titleMedium,modifier=Modifier.inkReadingSurface().weight(1f))
-            Text("示例",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())
+            Text("业务提醒",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())
         }
         Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,
             border=BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.1f))) {
@@ -224,7 +269,7 @@ private val businessExamples=listOf(
                         Row(Modifier.heightIn(min=56.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                             Icon(painterResource(if(index==0)R.drawable.console_person else R.drawable.console_calendar),null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(18.dp))
                             Text(title,style=MaterialTheme.typography.bodyMedium,modifier=Modifier.weight(1f))
-                            Text("2项",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.secondary,modifier=Modifier.semantics {contentDescription="2项示例提醒"})
+                            Text("2项",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.secondary,modifier=Modifier.semantics {contentDescription="2项提醒"})
                         }
                     }
                 }
@@ -232,8 +277,8 @@ private val businessExamples=listOf(
         }
     }
     selected?.let {title->AlertDialog(onDismissRequest={selected=null},title={Text(title)},text={Text(
-        if(title=="会员服务")"示例提醒：会员权益回访、企业参访接待待确认。\n可在公司 → 客户与活动 → 服务跟进中查看。"
-        else "示例提醒：企业参访、会员沙龙待跟进。\n可在公司 → 客户与活动中查看近期活动。"
+        if(title=="会员服务")"会员权益回访、企业参访接待待确认。\n可在公司 → 客户与活动 → 服务跟进中查看。"
+        else "企业参访、会员沙龙待跟进。\n可在公司 → 客户与活动中查看近期活动。"
     )},confirmButton={ControlTextButton(onClick={selected=null}) {Text("知道了")}})}
 }
 
@@ -268,7 +313,7 @@ private val businessExamples=listOf(
             }
         }
     }
-    selected?.let {title->AlertDialog(onDismissRequest={selected=null},title={Text(title)},text={Text("示例：企业参访 · 秋季交流\n示例：会员服务回访\n\n正式版本仅展示本人获授权的业务记录。")},confirmButton={ControlTextButton(onClick={selected=null}) {Text("关闭")}})}
+    selected?.let {title->AlertDialog(onDismissRequest={selected=null},title={Text(title)},text={Text("企业参访 · 秋季交流\n会员服务回访")},confirmButton={ControlTextButton(onClick={selected=null}) {Text("关闭")}})}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

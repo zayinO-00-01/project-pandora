@@ -120,7 +120,7 @@ public class ResetDemoData {
     }
     static void seedMember(Connection c,Member m,List<Member> members,List<Long> labels,LocalDate day) throws Exception {
         String area=switch(m.role()) {case "FOUNDER"->"经营计划";case "DEPT_HEAD"->"部门交付";case "TEAM_LEAD"->"团队协作";default->"项目执行";};
-        String[] titles={"梳理本周交付清单","完成客户需求核对","整理接口联调记录","跟进质量问题修复","提交阶段进展说明","复核测试用例边界","核对验收演示流程","整理下周工作计划","确认资料归档目录","评审任务拆分方案","补充历史工作记录","准备中期验收材料"};
+        String[] titles={"梳理本周交付清单","完成客户需求核对","整理接口联调记录","跟进质量问题修复","提交阶段进展说明","复核测试用例边界","核对项目验收流程","整理下周工作计划","确认资料归档目录","评审任务拆分方案","补充历史工作记录","准备阶段汇报材料"};
         Member manager=members.stream().filter(x->Objects.equals(x.id(),m.manager()) && rank(x.role())>rank(m.role())).findFirst().orElse(null);
         Instant now=Instant.now();
         for(int i=0;i<12;i++) {
@@ -135,13 +135,13 @@ public class ResetDemoData {
             Instant created=day.minusDays(8).atTime(8,0).atZone(ZONE).toInstant().plusSeconds(i);
             Long single=labels.isEmpty()?null:labels.get(i%labels.size());
             long task=insert(c,"insert into dispatch_tasks(title,detail,priority,due_at,start_at,status,progress,progress_note,created_by,assignee_id,created_at,updated_at,approval_status,approval_note,reviewer_id,reviewed_at,review_status,label_id,version) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    area+" · "+titles[i],"演示任务："+titles[i]+"。\n目标：明确交付范围，记录过程与结果。\n完成标准：资料可追溯、问题有结论，相关负责人确认。\n下一步：按计划检查进度，并在任务中补充反馈。",
+                    area+" · "+titles[i],"任务内容："+titles[i]+"。\n目标：明确交付范围，记录过程与结果。\n完成标准：资料可追溯、问题有结论，相关负责人确认。\n下一步：按计划检查进度，并在任务中补充反馈。",
                     i%3==0?"high":i%3==1?"normal":"low",due,start,state,progress,state.equals("todo")?"":"已完成资料梳理与初步核对，剩余问题按清单跟进。",m.id(),m.id(),created,now,approval,
-                    rejected?"请补充验收标准后重新提交":pending?"":"演示数据中已完成初审",pending?null:manager==null?null:manager.id(),pending?null:created.plusSeconds(1800),"none",single,0L);
+                    rejected?"请补充验收标准后重新提交":pending?"":"已完成初审",pending?null:manager==null?null:manager.id(),pending?null:created.plusSeconds(1800),"none",single,0L);
             update(c,"insert into task_assignees(task_id,user_id) values(?,?)",task,m.id());
-            update(c,"insert into task_events(task_id,event_type,actor_id,note,created_at) values(?,?,?,?,?)",task,"created",m.id(),"演示数据：创建任务",created);
+            update(c,"insert into task_events(task_id,event_type,actor_id,note,created_at) values(?,?,?,?,?)",task,"created",m.id(),"创建任务",created);
             if(pending) notify(c,manager.id(),task,"task_approval_pending","任务创建待审批",titles[i],now);
-            else if("approved".equals(approval)) notify(c,m.id(),task,"task_assigned","演示任务已生效",titles[i],now);
+            else if("approved".equals(approval)) notify(c,m.id(),task,"task_assigned","任务已生效",titles[i],now);
             update(c,"insert into task_keywords(task_id,created_by,text) values(?,?,?)",task,m.id(),area);
             update(c,"insert into task_keywords(task_id,created_by,text) values(?,?,?)",task,m.id(),i%2==0?"验收":"跟进");
             saveLabels(c,"task",task,labels,i);
@@ -180,7 +180,8 @@ public class ResetDemoData {
                 LocalDate birth=day.minusYears(26+ordinal%15).withMonth(1+ordinal%12).withDayOfMonth(1+ordinal%20);
                 String phone=unique(phones,"199",8),card=unique(cards,"000000"+birth.toString().replace("-",""),4);
                 Map<String,Object> values=new LinkedHashMap<>();
-                values.put("display_name","演示成员"+ordinal);values.put("phone",phone);values.put("id_card",card);
+                if (!"ADMIN".equals(r.getString("role"))) values.put("display_name",r.getString("username"));
+                values.put("phone",phone);values.put("id_card",card);
                 values.put("birth_date",birth);values.put("gender",ordinal%2==0?"FEMALE":"MALE");
                 values.put("hire_date",day.minusYears(1+ordinal%4).minusDays(ordinal%90));
                 values.put("emergency_contact",contacts[(ordinal-1)%contacts.length]);values.put("emergency_phone",phone);

@@ -304,6 +304,28 @@ class CrmAcceptanceTests {
         assertThat(crm(staff, "GET", "/services/" + id, null, 200).path("service").path("customerId").asLong()).isEqualTo(first);
     }
 
+    @Test void correctingCompletedServiceRechecksRetainedParticipantsBeforeChangingCustomer() throws Exception {
+        var admin = user("correct-admin", Role.ADMIN, null);
+        var founder = user("correct-founder", Role.FOUNDER, null);
+        var owner = user("correct-owner", Role.STAFF, founder);
+        var guest = user("correct-guest", Role.STAFF, founder);
+        grants(admin, owner, "SERVICE_CORRECT");
+        long first = companyFor(founder, "更正原客户", "19900000094", owner, guest);
+        long second = companyFor(founder, "更正新客户", "19900000095", owner);
+        long id = crm(owner, "POST", "/services", service(first, "VISIT", guest.getId()), 201).path("service").path("id").asLong();
+        String path = "/services/" + id;
+        crm(owner, "PUT", path + "/status", Map.of("status", "COMPLETED"), 200);
+        var before = crm(owner, "GET", path, null, 200);
+        var correction = Map.of("customerId", second, "actualAt", before.path("service").path("actualAt").asText(),
+            "description", "新客户参访安排", "reason", "核实到访名单");
+        var error = crm(owner, "POST", path + "/corrections", correction, 400);
+        assertThat(error.toString()).contains("correct-guest", "客户可见权限");
+        assertThat(crm(owner, "GET", path, null, 200)).isEqualTo(before);
+        allow(founder, second, guest);
+        crm(owner, "POST", path + "/corrections", correction, 200);
+        assertThat(crm(guest, "GET", path, null, 200).path("service").path("customerId").asLong()).isEqualTo(second);
+    }
+
     @Test void founderNotifiesOnlyChangedGrantsAndNewParticipants() throws Exception {
         var founder = user("notify-founder", Role.FOUNDER, null);
         var first = user("notify-first", Role.STAFF, null);

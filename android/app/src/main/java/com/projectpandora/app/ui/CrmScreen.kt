@@ -75,6 +75,10 @@ internal fun CompanyBusinessScreen(
     var members by remember { mutableStateOf<List<CrmMember>>(emptyList()) }
     var customer by remember(route) { mutableStateOf<CrmCustomerDetail?>(null) }
     var service by remember(route) { mutableStateOf<CrmServiceDetail?>(null) }
+    var access by remember(route) { mutableStateOf<CustomerAccess?>(null) }
+    var gaps by remember { mutableStateOf(emptyList<Long>()) }
+    var onlyGaps by rememberSaveable { mutableStateOf(false) }
+    var onlyHandover by rememberSaveable { mutableStateOf(false) }
     var orders by remember(route) { mutableStateOf<List<CrmOrder>>(emptyList()) }
     var action by remember(route) { mutableStateOf<CrmAction?>(null) }
     var orderTarget by remember(route) { mutableStateOf<CrmOrder?>(null) }
@@ -132,6 +136,7 @@ internal fun CompanyBusinessScreen(
                     val result = withContext(Dispatchers.IO) {
                         Triple(api.crmCustomer(session, id), api.crmOrders(session, id), api.crmMembers(session))
                     }
+                    if(session.role=="FOUNDER") access=withContext(Dispatchers.IO){api.customerAccess(session,id)}
                     customer = result.first
                     orders = result.second
                     members = result.third
@@ -149,6 +154,7 @@ internal fun CompanyBusinessScreen(
                     val result = withContext(Dispatchers.IO) {
                         Triple(api.crmCustomers(session), api.crmServices(session), api.crmMembers(session))
                     }
+                    if(session.role=="FOUNDER" && tab==0) gaps=withContext(Dispatchers.IO){api.financeGaps(session)}
                     customers = result.first
                     services = result.second
                     members = result.third
@@ -197,7 +203,7 @@ internal fun CompanyBusinessScreen(
             route == "list" && tab == 0 -> {
                 val term = search.trim()
                 val visible = customers.filter {
-                    term.isEmpty() || listOf(it.name, it.companyName, it.phone).any { text -> text.contains(term, ignoreCase = true) }
+                    (!onlyGaps || it.id in gaps) && (term.isEmpty() || listOf(it.name, it.companyName, it.phone).any { text -> text.contains(term, ignoreCase = true) })
                 }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -207,8 +213,9 @@ internal fun CompanyBusinessScreen(
 
                         }
                     }
+                    if(session.role=="FOUNDER")item {FilterChip(onlyGaps,{onlyGaps=!onlyGaps},{Text("待安排财务 ${gaps.size}")})}
                     if (visible.isEmpty() && !loading) item {
-                        EmptyCard(if (term.isEmpty()) "暂无客户" else "未找到符合条件的客户", "可新建个人或企业客户。")
+                        EmptyCard(if (onlyGaps) "暂无待安排财务的客户" else if (term.isEmpty()) "暂无客户" else "未找到符合条件的客户", if(onlyGaps) "已有财务接手或款项已结清。" else "可新建个人或企业客户。")
                     }
                     visible.groupBy {it.companyName.ifBlank {"待补全公司"}}.forEach {(company,people)->
                         item(key="company/$company") {
@@ -236,7 +243,7 @@ internal fun CompanyBusinessScreen(
             route == "list" -> {
                 val visible = services.filter { row ->
                         listOf(row.customerName,row.owner.name,crmServiceKinds[row.kind].orEmpty(),row.description).any {it.contains(search.trim(),true)} &&
-                        (status.isEmpty() || row.status==status) &&
+                        (!onlyHandover || row.handoverRequired) && (status.isEmpty() || row.status==status) &&
                         (employeeId == null || row.owner.id == employeeId || row.participants.any { it.id == employeeId })
                 }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -251,6 +258,7 @@ internal fun CompanyBusinessScreen(
                             Box(Modifier.weight(1f)){CrmPicker("涉及成员",members.firstOrNull{it.id==employeeId}?.name ?: "所有成员",listOf(null to "所有成员")+members.map{it.id to it.name}){employeeId=it}}
                         }
                     }
+                    if(session.role=="FOUNDER")item {FilterChip(onlyHandover,{onlyHandover=!onlyHandover;status="";employeeId=null},{Text("待交接 ${services.count {it.handoverRequired}}")})}
                     if (visible.isEmpty() && !loading) item {
                         EmptyCard("暂无服务记录", if (customers.isEmpty()) "先到「客户档案」新建客户。" else "可登记参访、私宴、沙龙等服务。")
                     }
@@ -289,11 +297,12 @@ internal fun CompanyBusinessScreen(
                                 ArchiveField("身份证号",row.idNumber)
                                 HorizontalDivider()
                                 Text("联系方式",style=MaterialTheme.typography.titleMedium)
+                                if(row.kind=="COMPANY") ArchiveField("对接人",row.contactName)
                                 ArchiveField("电话",row.phone)
                                 ArchiveField("电子邮箱",row.email)
                                 if(session.role=="FOUNDER") {
                                     val address=defaultMallAddress(session,row.id)
-                                    ArchiveField("收货地址",address?.let {it.kind+" · "+it.region+it.street+" ›"} ?: "添加收货地址  ›",
+                                    ArchiveField("收货地址",address ?: "查看收货地址 ›",
                                         Modifier.clickable {shipping=true}.padding(vertical=8.dp))
                                     FilledTonalButton(onClick={form(CrmAction.GRANT)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
                                         Icon(Icons.Outlined.Lock,null,Modifier.size(18.dp))
@@ -307,7 +316,7 @@ internal fun CompanyBusinessScreen(
                     item { CrmHeading("订单与权益") }
                     if (orders.isEmpty()) item { Text("暂无可查看的订单") }
                     items(orders, key = { "order/${it.id}" }) { order ->
-                        OrderCard(order, detail.services, session.userId, onUse = {
+                        OrderCard(order, detail.services.filter {row->orders.none {it.uses.any {u->u.serviceId==row.id}}}, session.userId, onUse = {
                             orderTarget = order; form(CrmAction.USE)
                         }, onReverse = { use ->
                             orderTarget = order; useTarget = use; form(CrmAction.REVERSE)
@@ -378,8 +387,8 @@ internal fun CompanyBusinessScreen(
     val dismiss = { if (!busy) action = null }
     val row = service?.service
     when (action) {
-        CrmAction.GRANT -> customer?.let {detail-> CrmGrantForm(members,busy,actionError,dismiss) {user,fields,start,end->
-            save({api.grantCrmCustomer(session,detail.customer.id,user,fields,start,end)})
+        CrmAction.GRANT -> customer?.let {detail-> access?.let {permission-> CrmGrantForm(members.filter{it.id!=session.userId},permission,busy,actionError,dismiss) {user,visible,fullContact,fields,start,end->
+            save({api.grantCrmCustomer(session,detail.customer.id,user,visible,fullContact,fields,start,end)}) }
         }}
         CrmAction.CUSTOMER -> CrmCustomerForm(customer?.customer, busy, actionError, dismiss) { input ->
             save({ api.saveCrmCustomer(session, customer?.customer?.id, input) }) { open("customer", it.id) }
@@ -393,7 +402,7 @@ internal fun CompanyBusinessScreen(
         CrmAction.CANCEL -> if (row != null) CrmConfirm("取消服务", "取消后会保留记录，已收款项由财务另行处理。", busy, actionError, dismiss) {
             save({ api.crmServiceStatus(session, row.id, "CANCELLED", null) })
         }
-        CrmAction.TRANSFER -> if (row != null) CrmChoiceForm("转交负责人", "新负责人", members.filter { it.id != row.owner.id }.map { it.id to it.name },
+        CrmAction.TRANSFER -> if (row != null) CrmChoiceForm("转交负责人", "新负责人", (service?.transferCandidates ?: members).filter { it.id != row.owner.id }.map { it.id to it.name },
             "转交原因", busy, actionError, dismiss) { owner, reason ->
             save({ api.crmTransfer(session, row.id, owner, reason) }) {
                 if (routes.size > 1) routes = ArrayList(routes.dropLast(1))
@@ -413,10 +422,10 @@ internal fun CompanyBusinessScreen(
         }
         CrmAction.USE -> orderTarget?.let { order ->
             val choices = customer?.services.orEmpty().filter {
-                it.kind == "SHOW" && it.status == "COMPLETED" && it.owner.id == session.userId &&
+                order.matches(it,session.userId) &&
                     orders.none { entry -> entry.uses.any { use -> use.serviceId == it.id } }
             }
-            CrmChoiceForm("确认到场并核销", "已完成的观演", choices.map { it.id to "${crmTime(it.actualAt)} · ${it.description.take(28)}" },
+            CrmChoiceForm("确认核销", "已完成的服务", choices.map { it.id to "${crmTime(it.actualAt)} · ${it.description.take(28)}" },
                 null, busy, actionError, dismiss) { id, _ -> save({ api.crmUseCard(session, order.id, id) }) }
         }
         CrmAction.REVERSE -> orderTarget?.let { order -> useTarget?.let { use ->
@@ -496,18 +505,19 @@ private fun OrderCard(order: CrmOrder, services: List<CrmService>, userId: Long,
                       onUse: () -> Unit, onReverse: (CrmCardUse) -> Unit, onService: (Long) -> Unit) {
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            Text("${products[order.product]} · ${paymentStatuses[order.status]}", style = MaterialTheme.typography.titleSmall)
+            Text("${order.plan ?: products[order.product]} · ${order.entitlementStatus ?: paymentStatuses[order.status]}", style = MaterialTheme.typography.titleSmall)
             Text("${order.source} · ${order.number}")
             order.expiresOn?.let { Text("有效期：${order.startsOn} 至 $it（不含当日）") }
-            order.remaining?.let { Text("剩余 $it / 6 次") }
+            order.benefit?.let {Text(it)}
+            order.remaining?.let { Text("剩余 $it / ${order.quota ?: 6} 次") }
             val visit = services.any {
-                it.owner.id == userId && it.kind == "SHOW" && it.status == "COMPLETED" && order.uses.none { use -> use.serviceId == it.id }
+                order.matches(it,userId) && order.uses.none { use -> use.serviceId == it.id }
             }
-            if (order.usable && visit) ControlTextButton(onClick = onUse) { Text("登记到场") }
+            if (order.usable && visit) ControlTextButton(onClick = onUse) { Text(if(order.product=="ANNUAL_CARD")"登记到场" else "使用会员权益") }
             order.uses.forEach { use ->
                 HorizontalDivider()
                 Text(if (use.reversedAt == null) "已核销 · ${crmTime(use.usedAt)}" else "已撤销 · ${use.reverseReason}")
-                ControlTextButton(onClick = { onService(use.serviceId) }) { Text("查看观演记录") }
+                ControlTextButton(onClick = { onService(use.serviceId) }) { Text("查看服务记录") }
                 if (order.mayReverse && use.reversedAt == null) ControlTextButton(onClick = { onReverse(use) }) { Text("撤销核销") }
             }
         }

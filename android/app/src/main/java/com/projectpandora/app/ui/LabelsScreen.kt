@@ -60,7 +60,7 @@ internal val labelPalette=listOf(
     }
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         if(!editor) Header()
-        if(state.developmentPreview)Text("示例标签 · 真实标签由创始人维护",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())
+        if(state.developmentPreview)Text("公司标签由创始人维护",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.inkReadingSurface())
         state.labelError?.let {Hint(it,true,onRetry=model::loadWorkspaceExtras)}
         state.workspaceError?.let {Hint(it,true)}
         if(state.saving)LinearProgressIndicator(Modifier.fillMaxWidth())

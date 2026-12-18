@@ -43,7 +43,7 @@ internal fun <T> CrmPicker(label: String, selected: String, options: List<Pair<T
 }
 
 @Composable
-private fun CrmDialog(title: String, busy: Boolean, error: String?, valid: Boolean, dismiss: () -> Unit,
+internal fun CrmDialog(title: String, busy: Boolean, error: String?, valid: Boolean, dismiss: () -> Unit,
                       submit: () -> Unit, fields: @Composable ColumnScope.() -> Unit) {
     AlertDialog(
         onDismissRequest = dismiss,
@@ -192,19 +192,35 @@ internal fun CrmConfirm(title: String, message: String, busy: Boolean, error: St
     CrmDialog(title, busy, error, true, dismiss, submit) { Text(message) }
 }
 
-@Composable internal fun CrmGrantForm(members: List<CrmMember>,busy: Boolean,error: String?,dismiss: ()->Unit,submit:(Long,Set<String>,String,String)->Unit) {
+@Composable internal fun CrmGrantForm(members:List<CrmMember>,access:CustomerAccess,busy:Boolean,error:String?,dismiss:()->Unit,
+    submit:(Long,Boolean,Boolean,Set<String>,String,String)->Unit) {
     var person by remember {mutableStateOf<Long?>(null)}
-    var fields by remember {mutableStateOf(setOf<String>())}
-    var start by remember {mutableStateOf("")};var end by remember {mutableStateOf("")}
-    CrmDialog("分配查看权限",busy,error,person!=null&&start.isNotBlank()&&end.isNotBlank(),dismiss,{
-        submit(person!!,fields,start.replace(' ','T'),end.replace(' ','T'))
+    val current=access.grants.firstOrNull {it.userId==person}
+    var fields by remember(person) {mutableStateOf(current?.fields.orEmpty())}
+    var start by remember(person) {mutableStateOf(crmTime(current?.startsAt))}
+    var end by remember(person) {mutableStateOf(crmTime(current?.endsAt))}
+    var visible by remember(person) {mutableStateOf(true)}
+    var contact by remember(person) {mutableStateOf(person in access.contacts)}
+    val valid=person!=null && (!visible || fields.isEmpty() || start.isNotBlank() && end.isNotBlank())
+    CrmDialog("信息授权管理",busy,error,valid,dismiss,{
+        submit(person!!,visible,contact,fields,start.replace(' ','T'),end.replace(' ','T'))
     }) {
-        CrmPicker("授权员工",members.firstOrNull{it.id==person}?.name ?: "请选择",members.map{it.id to it.name},!busy){person=it}
-        Text("性别始终可见",style=MaterialTheme.typography.labelMedium)
-        listOf("name" to "姓名","companyName" to "公司","phone" to "电话","idNumber" to "身份证号","email" to "电子邮箱","jobTitle" to "职务").chunked(2).forEach {row->
-            Row(Modifier.fillMaxWidth()){row.forEach {(key,label)->Row(Modifier.weight(1f),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(key in fields,{checked->fields=if(checked)fields+key else fields-key},enabled=!busy);Text(label)}}}
+        val sorted=members.sortedByDescending {it.id in access.viewers}
+        CrmPicker("客户可见 · ${access.viewers.size} 人",members.firstOrNull{it.id==person}?.name ?: "选择员工",
+            sorted.map{it.id to it.name+if(it.id in access.viewers)" · 已开通" else ""},!busy){person=it}
+        if(person!=null) {
+            if(person in access.viewers) Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(visible,{visible=it},enabled=!busy);Text(" 客户可见")}
+            if(!visible) Text("确认后将同时收回联系方式和限时字段权限。") else {
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(contact,{contact=it},enabled=!busy);Text("完整对接人及电话")}
+                Text("限时资料",style=MaterialTheme.typography.titleSmall)
+                listOf("name" to "对接人","companyName" to "公司","phone" to "电话","idNumber" to "身份证号","email" to "电子邮箱","jobTitle" to "职务","cooperation" to "合作状态").chunked(2).forEach {row->
+                    Row(Modifier.fillMaxWidth()){row.forEach {(key,label)->Row(Modifier.weight(1f),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(key in fields,{checked->fields=if(checked)fields+key else fields-key},enabled=!busy);Text(label)}}}
+                }
+                if(fields.isNotEmpty()) {
+                    TextButton(onClick={fields=emptySet()},enabled=!busy){Text("清除限时授权")}
+                    TaskTimeCalendar(start,end,!busy,allowPast=true,endLabel="结束"){a,b->start=a;end=b}
+                }
+            }
         }
-        TaskTimeCalendar(start,end,!busy){a,b->start=a;end=b}
-        Text("取消所有字段并保存，可撤销该员工的授权。",style=MaterialTheme.typography.labelSmall)
     }
 }

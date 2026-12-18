@@ -121,7 +121,7 @@ All active business members SHALL create tasks assigned to any active business m
 - **WHEN** the applicant's direct manager changes
 - **THEN** the former manager immediately loses approval rights and the current valid manager can handle pending work
 ### Requirement: Reviewed progress with actor-based founder exemption
-Only an assignee SHALL submit task progress. On shared tasks, the review SHALL follow the submitting assignee's current valid direct manager and any approved change applies to the one shared record. A pending PROGRESS review SHALL preserve effective status and note. Rejection or applicant withdrawal SHALL preserve effective content. Founder assignees MAY update directly. A founder creator SHALL NOT exempt another assignee from progress review. Approved progress SHALL NOT require a second acceptance stage.
+Only an assignee SHALL submit task progress. On shared tasks, the review SHALL follow the submitting assignee's current valid direct manager and any approved change applies to the one shared record. A pending PROGRESS review SHALL preserve effective status and note. Rejection or applicant withdrawal SHALL preserve effective content. Founder assignees MAY update directly. A founder creator SHALL NOT exempt another assignee from progress review. Approved non-completion progress SHALL NOT require a second review. Completion is a distinct creator action governed by [Task dispatch](../task-dispatch/spec.md).
 #### Scenario: Founder dispatches to staff
 - **WHEN** staff submits progress for founder-created work
 - **THEN** staff's direct manager reviews it and the previous effective progress remains until approval

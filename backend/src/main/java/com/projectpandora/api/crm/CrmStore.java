@@ -26,7 +26,13 @@ class CrmStore {
     void lock() { jdbc.queryForObject("SELECT id FROM crm_write_guard WHERE id=1 FOR UPDATE", Integer.class); }
 
     <T> List<T> rows(Class<T> type, String sql, Object... params) {
-        return jdbc.query(sql, DataClassRowMapper.newInstance(type), params);
+        // Our SQL uses snake_case. Looking up ownerid before owner_id creates a
+        // logged SQL exception for every field of every row on file-backed H2.
+        return jdbc.query(sql, new DataClassRowMapper<T>(type) {
+            @Override protected String lowerCaseName(String name) {
+                return underscoreName(name);
+            }
+        }, params);
     }
 
     <T> Optional<T> one(Class<T> type, String sql, Object... params) {

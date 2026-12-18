@@ -16,7 +16,7 @@ object PreviewWorkspace {
         val now=Instant.now().toString()
         val due=today().atTime(18,0).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toString()
         return listOf("产品需求评审" to labels[0],"品牌活动准备" to labels[1],"客户交付确认" to labels[2]).mapIndexed {index,(title,label)->
-            DispatchTask(-401L-index,title,"本地示例：查看品牌标签、任务底色与日历颜色的一致效果。","normal","todo",due,0,"准备中",-1,-1,"开发预览","开发预览",now,now,label=label,keywords=listOf(TaskKeyword(-501L-index,"需求",-1),TaskKeyword(-511L-index,"协作",-2)))
+            DispatchTask(-401L-index,title,"核对本周任务安排和关键节点。","normal","todo",due,0,"准备中",-1,-1,"开发预览","开发预览",now,now,label=label,keywords=listOf(TaskKeyword(-501L-index,"需求",-1),TaskKeyword(-511L-index,"协作",-2)))
         }
     }
 }
