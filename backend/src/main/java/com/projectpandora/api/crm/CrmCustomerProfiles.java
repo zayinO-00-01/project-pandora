@@ -4,6 +4,7 @@ import static com.projectpandora.api.crm.CrmStore.*;
 
 import com.projectpandora.api.crm.CrmAccess.Scope;
 import com.projectpandora.api.user.Role;
+import com.projectpandora.api.notification.NotificationService;
 import java.time.*;
 import java.time.format.DateTimeParseException;
 import java.util.*;
@@ -16,7 +17,10 @@ class CrmCustomerProfiles {
     private final CrmStore db;
     private final CrmAccess access;
 
-    CrmCustomerProfiles(CrmStore db, CrmAccess access) {
+    private final NotificationService notifications;
+
+    CrmCustomerProfiles(CrmStore db, CrmAccess access, NotificationService notifications) {
+        this.notifications = notifications;
         this.db = db;
         this.access = access;
     }
@@ -70,10 +74,19 @@ class CrmCustomerProfiles {
         if (!end.isAfter(start)) throw bad("结束时间必须晚于开始时间");
         if (db.number("SELECT COUNT(*) FROM crm_customer_visibility WHERE customer_id=? AND user_id=?", customerId, input.userId()) == 0)
             throw conflict("请先开通该员工的客户可见权限");
+        var previous = grants("WHERE customer_id=? AND user_id=?", customerId, input.userId());
+        var current = new Grant(input.userId(), input.fields(), start, end);
+        if (!previous.isEmpty() && current.equals(group(previous))) return;
         remove(customerId, input.userId());
         for (var field : input.fields()) db.write("""
             INSERT INTO crm_customer_field_grants(customer_id,user_id,field_code,starts_at,ends_at) VALUES (?,?,?,?,?)
             """, customerId, input.userId(), field, start, end);
+        if (end.isAfter(now())) {
+            var format = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+            notifications.notifyReference(input.userId(), "crm-customer-grant", "客户档案查看授权",
+                "创始人已授权你查看客户档案 #" + customerId + " 的指定资料。查看时间：" +
+                    start.format(format) + " 至 " + end.format(format) + "（北京时间）。", customerId);
+        }
         db.audit(scope.id(), "PROFILE_GRANT", "customer=" + customerId + "; user=" + input.userId() + "; fields=" + new TreeSet<>(input.fields())
             + "; starts=" + start + "; ends=" + end);
     }

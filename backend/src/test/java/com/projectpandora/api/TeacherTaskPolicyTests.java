@@ -51,15 +51,15 @@ class TeacherTaskPolicyTests {
     }
     @Test void founderCreatedTaskDoesNotExemptStaffProgressAndManagerApprovalAloneAppliesIt() throws Exception {
         var task=create("founder","staff");long id=task.get("id").asLong();
-        var unchanged=read(progress("staff",id,"done").andExpect(status().isOk()));
+        var unchanged=read(progress("staff",id,"doing").andExpect(status().isOk()));
         assertThat(unchanged.get("status").asText()).isEqualTo("todo");assertThat(unchanged.get("progressNote").asText()).isEmpty();
         var review=list("staff","task-reviews").get(0);assertThat(review.get("operation").asText()).isEqualTo("PROGRESS");
-        assertThat(json.readTree(review.get("payload").asText()).get("status").asText()).isEqualTo("done");
+        assertThat(json.readTree(review.get("payload").asText()).get("status").asText()).isEqualTo("doing");
         decide("staff",review.get("id").asLong(),"approved").andExpect(status().isForbidden());
         decide("founder",review.get("id").asLong(),"approved").andExpect(status().isForbidden());
         progress("staff",id,"doing").andExpect(status().isConflict());
         decide("team_lead",review.get("id").asLong(),"approved").andExpect(status().isOk());
-        var done=ownTask("staff",id);assertThat(done.get("status").asText()).isEqualTo("done");assertThat(done.get("reviewStatus").asText()).isEqualTo("none");
+        var done=ownTask("staff",id);assertThat(done.get("status").asText()).isEqualTo("doing");assertThat(done.get("reviewStatus").asText()).isEqualTo("none");
         assertThat(done.get("reviewedAt")).isEqualTo(task.get("reviewedAt"));
         assertThat(list("team_lead","tasks/reviews").isEmpty()).isTrue();
     }
@@ -81,7 +81,7 @@ class TeacherTaskPolicyTests {
         assertThat(ownTask("staff",id).get("status").asText()).isEqualTo("doing");
     }
     @Test void founderActorMayUpdateOwnProgressAndEditAnotherCreatorsDefinitionDirectly() throws Exception {
-        long own=create("founder","founder").get("id").asLong();progress("founder",own,"done").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("done"));
+        long own=create("founder","founder").get("id").asLong();progress("founder",own,"done").andExpect(status().isConflict());progress("founder",own,"doing").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("doing"));
         progress("founder",own,"doing").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("doing"));
         var other=create("team_lead","staff");long id=other.get("id").asLong();initial("leader",id);
         mvc.perform(put("/api/v1/tasks/"+id).header("Authorization",token("founder")).contentType(MediaType.APPLICATION_JSON).content(body("founder edit","staff"))).andExpect(status().isOk()).andExpect(jsonPath("$.title").value("founder edit"));

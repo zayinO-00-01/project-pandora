@@ -22,7 +22,7 @@ import com.projectpandora.app.data.*
     val tab=state.inboxTab ?: if(canReview)"reviews" else "messages"
     val reviewing=canReview && tab=="reviews"
     val colors=MaterialTheme.colorScheme
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),
+    LazyColumn(Modifier.fillMaxSize().then(windowMotion(tab)).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),
         contentPadding=PaddingValues(top=4.dp,bottom=28.dp)) {
         item {SmallBackButton(onClick=model::backFromWorkspace)}
         if(canReview)item {
@@ -43,7 +43,7 @@ import com.projectpandora.app.data.*
             state.taskReviewError?.let {item {Hint(it,true,onRetry=model::refresh)}}
             val initial=state.pendingTaskApprovals
             val changes=state.reviews
-            val records=state.taskReviewRecords
+            val records=state.taskReviewRecords.filterNot {it.status=="expired"}
             if(initial.isEmpty() && changes.isEmpty() && records.isEmpty() && state.taskReviewError==null)item {
                 InboxCard {Text("暂无任务审核记录",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)}
             }
@@ -52,7 +52,7 @@ import com.projectpandora.app.data.*
                 items(initial,key={"initial-"+it.id}) {task->ReviewTaskCard(task,!state.saving) {model.openTask(task.id)}}
             }
             if(changes.isNotEmpty()) {
-                item {InboxHeading("任务变更",changes.size)}
+                item {InboxHeading("任务完成与变更",changes.size)}
                 items(changes,key={"lifecycle-"+it.id}) {task->ReviewTaskCard(task,!state.saving) {model.openTask(task.id)}}
             }
             if(records.isNotEmpty())item {InboxHeading("进度、改期与标签",records.size)}
@@ -95,7 +95,12 @@ import com.projectpandora.app.data.*
                 HorizontalDivider(color=colors.outlineVariant)
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(!message.read)ControlOutlinedButton(onClick={model.readNotification(message)},enabled=!state.saving && !state.notificationReadBusy) {Text("标为已读")}
-                    ControlOutlinedButton(onClick={model.openNotification(message)},enabled=!state.saving) {Text("查看详情")}
+                    ControlOutlinedButton(onClick={model.openNotification(message)},enabled=!state.saving) {Text(when(message.type) {
+                        "done_pending" -> "去审核"
+                        "crm-customer-grant" -> "查看客户档案"
+                        "crm-service-assigned" -> "查看接待安排"
+                        else -> "查看详情"
+                    })}
                 }
             }}
         }

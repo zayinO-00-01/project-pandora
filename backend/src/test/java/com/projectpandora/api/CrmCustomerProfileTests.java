@@ -61,6 +61,7 @@ class CrmCustomerProfileTests {
         fields.forEach((field, value) -> assertThat(founderView.path(field).asText()).isEqualTo(value));
         var viewer = path + "/viewers/" + staff.getId();
         call(founder, "PUT", viewer, null, 204);
+        assertThat(call(staff, "GET", path, null, 200).path("customer").path("gender").asText()).isEqualTo("女");
         var now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
         var grant = new HashMap<String, Object>(Map.of("userId", staff.getId(), "fields", List.of("email", "name"),
             "startsAt", now.plusDays(1), "endsAt", now.plusDays(2)));

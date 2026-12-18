@@ -15,6 +15,9 @@ public class PandoraApplication {
     public static void main(String[] args) {
         var option = "--seed-phase2-demo";
         var seed = Arrays.stream(args).filter(arg -> arg.equals(option) || arg.startsWith(option + "=")).toList();
+        boolean examples = Arrays.asList(args).contains("--include-reception-examples");
+        boolean benefits = Arrays.asList(args).contains("--include-entitlements");
+        if ((benefits || examples) && seed.isEmpty()) throw new IllegalArgumentException("请同时指定 --seed-phase2-demo");
         if (seed.isEmpty()) {
             SpringApplication.run(PandoraApplication.class, args);
             return;
@@ -25,7 +28,7 @@ public class PandoraApplication {
         var app = new SpringApplication(PandoraApplication.class);
         app.setWebApplicationType(WebApplicationType.NONE);
         try (var context = app.run(args)) {
-            System.out.println(context.getBean(CrmDemoSeed.class).load(accounts));
+            System.out.println(context.getBean(CrmDemoSeed.class).load(accounts, examples, benefits));
         }
     }
 

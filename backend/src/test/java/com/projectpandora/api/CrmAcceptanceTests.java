@@ -152,7 +152,10 @@ class CrmAcceptanceTests {
         var participant = user("workspace-participant", Role.STAFF, head);
         long customer = companyFor(founder, "青禾演示企业", "19900000021", owner);
         var input = service(customer, "VISIT", participant.getId());
+        crm(owner, "POST", "/services", input, 400);
+        allow(founder, customer, participant);
         long first = crm(owner, "POST", "/services", input, 201).path("service").path("id").asLong();
+        crm(founder, "DELETE", "/customers/" + customer + "/viewers/" + participant.getId(), null, 204);
         crm(head, "GET", "/customers/" + customer, null, 404);
         crm(participant, "GET", "/services/" + first, null, 404);
         crm(owner, "PUT", "/customers/" + customer + "/viewers/" + other.getId(), null, 403);
@@ -282,6 +285,69 @@ class CrmAcceptanceTests {
         assertThat(refunded.path("uses").size()).isEqualTo(1);
         crm(operator, "GET", "/admin/shop-cash", null, 403);
         crm(operator, "POST", "/orders/" + orderId + "/uses", Map.of("serviceId", complete(operator, customer, "SHOW")), 409);
+    }
+
+    @Test void receptionRequiresCustomerAccessBeforeAssigningOrChangingCustomer() throws Exception {
+        var founder = user("assign-founder", Role.FOUNDER, null);
+        var staff = user("assign-staff", Role.STAFF, founder);
+        long first = companyFor(founder, "接待甲方", "19900000092");
+        long second = companyFor(founder, "接待乙方", "19900000093");
+        var input = service(first, "VISIT", staff.getId());
+        var error = crm(founder, "POST", "/services", input, 400);
+        assertThat(error.toString()).contains("assign-staff", "客户可见权限");
+        assertThat(call(staff, "GET", "/notifications", null, 200).path("items").isEmpty()).isTrue();
+        allow(founder, first, staff);
+        long id = crm(founder, "POST", "/services", input, 201).path("service").path("id").asLong();
+        var changed = new HashMap<>(service(second, "VISIT", staff.getId()));
+        changed.put("description", "新客户安排");
+        crm(founder, "PUT", "/services/" + id, changed, 400);
+        assertThat(crm(staff, "GET", "/services/" + id, null, 200).path("service").path("customerId").asLong()).isEqualTo(first);
+    }
+
+    @Test void correctingCompletedServiceRechecksRetainedParticipantsBeforeChangingCustomer() throws Exception {
+        var admin = user("correct-admin", Role.ADMIN, null);
+        var founder = user("correct-founder", Role.FOUNDER, null);
+        var owner = user("correct-owner", Role.STAFF, founder);
+        var guest = user("correct-guest", Role.STAFF, founder);
+        grants(admin, owner, "SERVICE_CORRECT");
+        long first = companyFor(founder, "更正原客户", "19900000094", owner, guest);
+        long second = companyFor(founder, "更正新客户", "19900000095", owner);
+        long id = crm(owner, "POST", "/services", service(first, "VISIT", guest.getId()), 201).path("service").path("id").asLong();
+        String path = "/services/" + id;
+        crm(owner, "PUT", path + "/status", Map.of("status", "COMPLETED"), 200);
+        var before = crm(owner, "GET", path, null, 200);
+        var correction = Map.of("customerId", second, "actualAt", before.path("service").path("actualAt").asText(),
+            "description", "新客户参访安排", "reason", "核实到访名单");
+        var error = crm(owner, "POST", path + "/corrections", correction, 400);
+        assertThat(error.toString()).contains("correct-guest", "客户可见权限");
+        assertThat(crm(owner, "GET", path, null, 200)).isEqualTo(before);
+        allow(founder, second, guest);
+        crm(owner, "POST", path + "/corrections", correction, 200);
+        assertThat(crm(guest, "GET", path, null, 200).path("service").path("customerId").asLong()).isEqualTo(second);
+    }
+
+    @Test void founderNotifiesOnlyChangedGrantsAndNewParticipants() throws Exception {
+        var founder = user("notify-founder", Role.FOUNDER, null);
+        var first = user("notify-first", Role.STAFF, null);
+        var next = user("notify-next", Role.STAFF, null);
+        long customer = companyFor(founder, "接待通知企业", "19900000091", first, next);
+        var start = LocalDateTime.now(ZONE).withNano(0).plusDays(1);
+        var grant = Map.of("userId", first.getId(), "fields", List.of("name","phone"), "startsAt", start, "endsAt", start.plusHours(2));
+        for (int i=0;i<2;i++) crm(founder,"PUT","/customers/"+customer+"/grants",grant,200);
+        var notices = call(first,"GET","/notifications",null,200).path("items");
+        assertThat(notices.size()).isEqualTo(1);
+        assertThat(notices.get(0).path("type").asText()).isEqualTo("crm-customer-grant");
+        assertThat(notices.get(0).path("referenceId").asLong()).isEqualTo(customer);
+        assertThat(notices.toString()).contains(start.toLocalDate().toString()).doesNotContain("19900000091","接待通知企业");
+        long id = crm(founder,"POST","/services",service(customer,"VISIT",first.getId()),201).path("service").path("id").asLong();
+        assertThat(call(next,"GET","/notifications",null,200).path("items").isEmpty()).isTrue();
+        crm(founder,"PUT","/services/"+id,service(customer,"VISIT",first.getId(),next.getId()),200);
+        assertThat(call(first,"GET","/notifications",null,200).path("items").size()).isEqualTo(2);
+        var assigned=call(next,"GET","/notifications",null,200).path("items").get(0);
+        assertThat(assigned.path("type").asText()).isEqualTo("crm-service-assigned");
+        assertThat(assigned.path("referenceId").asLong()).isEqualTo(id);
+        assertThat(assigned.toString()).doesNotContain("19900000091","接待通知企业","确认活动安排");
+        crm(next,"GET","/services/"+id,null,200);
     }
 
     @Test void handoverNotifiesNewOwnerButAnOldNotificationDoesNotGrantAccess() throws Exception {

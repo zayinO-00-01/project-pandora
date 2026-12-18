@@ -27,7 +27,7 @@ data class AppState(
     val tasks: List<DispatchTask> = emptyList(), val taskLoading: Boolean = false,
     val reviews: List<DispatchTask> = emptyList(), val reviewsLoading: Boolean = false,
     val notifications: List<AppNotification> = emptyList(), val unreadCount: Long = 0, val notificationsLoading: Boolean = false, val notificationsReady: Boolean = false, val inboxTab: String? = null,
-    val notifiedCrmServiceId: Long? = null,
+    val notifiedCrmReferenceId: Long? = null,
     val taskError: String? = null, val selectedTaskId: Long? = null,
     val selectedTaskDetail: DispatchTask? = null,val taskDetailLoading: Boolean = false,val taskDetailError: String? = null,
     val taskNote: TaskNoteState = TaskNoteState(),
@@ -308,9 +308,14 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
             mutable.update {it.copy(authError="请输入账号和密码")};return
         }
         mutable.update {it.copy(busyLogin=true,authError=null,server=server,username=username.trim())}
+        val loginGeneration=generation
         viewModelScope.launch {
-            try {activate(withContext(Dispatchers.IO) { ApiClient(normalized).login(username.trim(),password) })}
-            catch(e: Exception) {mutable.update {it.copy(busyLogin=false,authError=message(e))}}
+            try {
+                val session=withContext(Dispatchers.IO) { ApiClient(normalized).login(username.trim(),password) }
+                if(loginGeneration==generation)activate(session)
+            }
+            catch(e:CancellationException){throw e}
+            catch(e: Exception) {if(loginGeneration==generation)mutable.update {it.copy(busyLogin=false,authError=message(e))}}
         }
     }
     private fun activate(session: Session) {
@@ -375,6 +380,14 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
     }
     fun withdrawTask(id: Long)=workspaceAction({api(it).withdrawTask(it,id);Unit},"申请已撤回，可修改后重新提交")
     fun decideTask(id: Long,status: String)=workspaceAction({api(it).decideTask(it,id,status);Unit},"审核结果已保存")
+    fun openTaskExample(title: String,detail: String) {
+        val me=state.value.session ?: return
+        val previous=store.dispatchBuffer(me)
+        if(previous!=null && (previous.title.isNotBlank() || previous.detail.isNotBlank() || previous.taskId!=null)) {
+            openDispatch();mutable.update{it.copy(notice="已有未保存草稿，已为你保留，请先处理草稿再使用模板。")};return
+        }
+        openDispatch();changeDispatch(title=title,detail=detail)
+    }
     fun deleteTask(id: Long)=workspaceAction({api(it).deleteTask(it,id);Unit},"任务已删除") {closeTask()}
     fun saveTaskKeyword(taskId: Long,id: Long?,text: String) {
         var result=""
@@ -490,11 +503,11 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
     fun backFromWorkspace() = navigate(state.value.workspaceReturnScreen)
     fun openTaskLabel(label: WorkLabel) = navigate("tasks",label)
     fun clearTaskLabelFilter() {mutable.update {it.copy(taskLabelFilter=null)}}
-    private fun navigate(destination: String,taskLabel: WorkLabel?=null,crmServiceId: Long?=null) {
+    private fun navigate(destination: String,taskLabel: WorkLabel?=null,crmReferenceId: Long?=null) {
         val name=when(destination) {"functions"->"day";"notifications"->"inbox";else->destination}
         if(state.value.saving || state.value.editor!=null)return
         taskSelectionGeneration++;taskDetailJob?.cancel();taskNoteJob?.cancel()
-        mutable.update {it.copy(screen=name,selectedDate=if(name!=it.screen)today().toString() else it.selectedDate,workspaceReturnScreen=workspaceReturnScreen(it.screen,name,it.workspaceReturnScreen),taskLabelFilter=taskLabel,notifiedCrmServiceId=crmServiceId,inboxTab=if(destination=="notifications")"messages" else it.inboxTab,selectedTaskId=null,selectedTaskDetail=null,taskDetailLoading=false,taskDetailError=null,taskNote=TaskNoteState(),dispatchOpen=false,notice=null,viewRequestsOpen=false,selectedViewRequestId=null)}
+        mutable.update {it.copy(screen=name,selectedDate=if(name!=it.screen)today().toString() else it.selectedDate,workspaceReturnScreen=workspaceReturnScreen(it.screen,name,it.workspaceReturnScreen),taskLabelFilter=taskLabel,notifiedCrmReferenceId=crmReferenceId,inboxTab=if(destination=="notifications")"messages" else it.inboxTab,selectedTaskId=null,selectedTaskDetail=null,taskDetailLoading=false,taskDetailError=null,taskNote=TaskNoteState(),dispatchOpen=false,notice=null,viewRequestsOpen=false,selectedViewRequestId=null)}
         if(name in listOf("directory","archive"))loadDirectory()
         if(name=="organization")loadOrganization()
         if(name in listOf("profile","archive"))loadProfile()
@@ -826,12 +839,19 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
             catch(e:Exception) {if(gen==generation)mutable.update {it.copy(reviewsLoading=false)}}
         }
     }
-    fun approveTask(task: DispatchTask, note: String="")=reviewTask(task,true,note)
+    fun requestCompletion(task: DispatchTask) {
+        val current=state.value
+        if(current.selectedTaskId!=task.id || current.session?.userId!=task.createdBy ||
+            !taskCanReportProgress(task,current.taskReviewRecords)) return
+        submitTaskDecision(task,TaskDecision.REQUEST_COMPLETION,"")
+    }
+    fun approveTask(task: DispatchTask, note: String="")=submitTaskDecision(task,TaskDecision.APPROVE,note)
     fun rejectTask(task: DispatchTask, note: String) {
         if(note.isBlank()) {mutable.update {it.copy(notice="请填写驳回理由")};return}
-        reviewTask(task,false,note)
+        submitTaskDecision(task,TaskDecision.REJECT,note)
     }
-    private fun reviewTask(task: DispatchTask, approve: Boolean, note: String) {
+    private enum class TaskDecision { REQUEST_COMPLETION, APPROVE, REJECT }
+    private fun submitTaskDecision(task: DispatchTask, decision: TaskDecision, note: String) {
         val me=state.value.session ?: return
         if(state.value.saving || state.value.developmentPreview)return
         val gen=generation
@@ -839,11 +859,20 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val result=withContext(Dispatchers.IO) {
-                    if(approve)api(me).approveTask(me,task.id,note) else api(me).rejectTask(me,task.id,note)
+                    when(decision) {
+                        TaskDecision.REQUEST_COMPLETION -> api(me).requestCompletion(me,task.id)
+                        TaskDecision.APPROVE -> api(me).approveTask(me,task.id,note)
+                        TaskDecision.REJECT -> api(me).rejectTask(me,task.id,note)
+                    }
                 }
                 if(gen!=generation || state.value.session!=me)return@launch
                 mutable.update {s->s.copy(saving=false,tasks=s.tasks.map {if(it.id==result.id)result else it},
-                    reviews=s.reviews.filterNot {it.id==result.id},notice=if(approve)"已通过审核。" else "已驳回。")}
+                    selectedTaskDetail=if(s.selectedTaskId==result.id)result else s.selectedTaskDetail,
+                    reviews=s.reviews.filterNot {it.id==result.id},notice=when(decision) {
+                        TaskDecision.REQUEST_COMPLETION -> if (result.status == "done") "任务已完成。" else "完成申请已提交，等待直属上级审核。"
+                        TaskDecision.APPROVE -> "已通过审核。"
+                        TaskDecision.REJECT -> "已驳回。"
+                    })}
                 refresh()
             } catch(e:CancellationException) {throw e}
             catch(e:Exception) {if(gen==generation && state.value.session==me) {
@@ -920,8 +949,8 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         if(state.value.session==null || state.value.saving || state.value.editor!=null)return
         val destination=notificationDestination(n)
         if(destination.taskId!=null)openTask(destination.taskId)
-        else if(destination.screen=="crm-service" && destination.referenceId!=null) {
-            navigate("crm-service",crmServiceId=destination.referenceId)
+        else if(destination.screen in setOf("crm-service","crm-customer") && destination.referenceId!=null) {
+            navigate(destination.screen,crmReferenceId=destination.referenceId)
         }
         else if(destination.screen=="organization") {
             screen("organization")

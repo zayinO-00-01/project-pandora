@@ -35,6 +35,21 @@ class CrmController {
     record Use(Long serviceId) {}
     record Grants(Set<String> permissions) {}
 
+    @GetMapping("/dashboard")
+    public CrmWorkspace.Dashboard dashboard() { return work.dashboard(commerce); }
+    @PutMapping("/customers/{id}/access/{userId}")
+    public Map<String,Boolean> access(@PathVariable long id,@PathVariable long userId,@RequestBody CrmWorkspace.AccessChange change) {
+        work.updateAccess(id,userId,change);
+        return Map.of("saved",true);
+    }
+    @PostMapping("/services/{id}/confirm")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void confirm(@PathVariable long id) { work.confirmArrangement(id); }
+    record Membership(String plan) {}
+    @PutMapping("/orders/{id}/plan")
+    public CrmCommerce.OrderView assignPlan(@PathVariable long id,@RequestBody Membership input) {
+        return commerce.assignPlan(id,input.plan());
+    }
     @GetMapping("/capabilities")
     public CrmAccess.Capabilities capabilities() { return access.capabilities(); }
     @GetMapping("/members")

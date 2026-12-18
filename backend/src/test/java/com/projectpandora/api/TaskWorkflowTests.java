@@ -45,7 +45,7 @@ class TaskWorkflowTests {
         mvc.perform(put("/api/v1/tasks/"+id).header("Authorization",token("team_lead")).contentType(MediaType.APPLICATION_JSON).content(body("编辑后的事项","staff"))).andExpect(status().isOk()).andExpect(jsonPath("$.title").value("原事项"));
         mvc.perform(post("/api/v1/tasks/"+id+"/reject").header("Authorization",token("leader")).contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"保留原定义\"}")).andExpect(status().isOk());
         assertThat(taskById("staff",id).get("title").asText()).isEqualTo("原事项");
-        for(String state:List.of("doing","done","todo")) {
+        for(String state:List.of("doing","todo")) {
             var before=taskById("staff",id);
             mvc.perform(put("/api/v1/tasks/"+id+"/progress").header("Authorization",token("staff")).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("status",state,"progressNote","提交"+state)))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value(before.get("status").asText()));
             decision("team_lead",latestReview("staff"),"approved",200);

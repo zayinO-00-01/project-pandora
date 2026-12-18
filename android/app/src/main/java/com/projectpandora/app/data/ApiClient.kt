@@ -53,21 +53,45 @@ object TaskValidation {
 class ApiClient(address: String) {
     val server=ServerAddress.normalize(address)
     private val json=GsonBuilder().serializeNulls().create()
+    internal fun <T> mallRequest(session:Session,path:String,body:Any?,type:Type):T {
+        require(path=="/mall" || path.startsWith("/mall/") || path.startsWith("/mall?"))
+        return request(path,if(body==null) "GET" else "POST",body,session,type)
+    }
     fun businessRecords(session: Session): List<BusinessRecord> = request("/business","GET",null,session,object:TypeToken<List<BusinessRecord>>(){}.type)
     fun createBusinessRecord(session: Session,input: BusinessRecordInput): BusinessRecord = request("/business","POST",input,session,BusinessRecord::class.java)
     fun confirmBusinessRecord(session: Session,record: BusinessRecord): BusinessRecord = request("/business/${record.id}/confirm","POST",mapOf("baseRevision" to record.revision),session,BusinessRecord::class.java)
     private inline fun <reified T> crmList(session: Session, path: String): List<T> =
         request("/crm$path", "GET", null, session, object : TypeToken<List<T>>() {}.type)
+    private var customerProfileVerified=false
+    private fun requireCustomerProfileServer(session: Session) {
+        if(customerProfileVerified)return
+        val capabilities=request<com.google.gson.JsonObject>("/crm/capabilities","GET",null,session,com.google.gson.JsonObject::class.java)
+        if((capabilities.get("customerProfileVersion")?.asInt ?: 0)<1)throw ApiException(409,"当前服务器尚未升级完整客户资料接口，请部署配套后端后重试；本次未保存资料。")
+        customerProfileVerified=true
+    }
     internal fun crmMembers(session: Session): List<CrmMember> = crmList(session, "/members")
-    internal fun crmCustomers(session: Session): List<CrmCustomer> = crmList(session, "/customers")
+    internal fun crmDashboard(session:Session):CrmDashboard = request("/crm/dashboard","GET",null,session,CrmDashboard::class.java)
+    internal fun confirmArrangement(session:Session,id:Long) = requestVoid("/crm/services/$id/confirm","POST",session)
+    internal fun financeGaps(session:Session):List<Long> = crmList(session,"/customers/needing-finance-handler")
+    internal fun assignPlan(session:Session,id:Long,plan:String):CrmOrder =
+        request("/crm/orders/$id/plan","PUT",mapOf("plan" to plan),session,CrmOrder::class.java)
+    internal fun customerAccess(session:Session,id:Long)=CustomerAccess(crmList(session,"/customers/$id/viewers"),
+        crmList(session,"/customers/$id/contact-viewers"),crmList(session,"/customers/$id/grants"))
+    internal fun grantCrmCustomer(session:Session,id:Long,userId:Long,visible:Boolean,contact:Boolean,fields:Set<String>,start:String,end:String) {
+        request<com.google.gson.JsonObject>("/crm/customers/$id/access/$userId","PUT",mapOf("visible" to visible,
+            "fullContact" to contact,"fields" to fields,"startsAt" to start,"endsAt" to end),session,com.google.gson.JsonObject::class.java)
+    }
+    internal fun myActivities(session:Session):List<BusinessRecord> =
+        request<List<BusinessRecord>>("/business?mine=true","GET",null,session,object:TypeToken<List<BusinessRecord>>(){}.type).filter {it.kind=="activity"}
+    internal fun crmCustomers(session: Session): List<CrmCustomer> = run {requireCustomerProfileServer(session);crmList<CrmCustomer>(session, "/customers").map {it.forDisplay(session.role)}}
     internal fun crmServices(session: Session): List<CrmService> = crmList(session, "/services")
     internal fun crmOrders(session: Session, id: Long): List<CrmOrder> = crmList(session, "/customers/$id/orders")
     internal fun crmCustomer(session: Session, id: Long): CrmCustomerDetail =
-        request("/crm/customers/$id", "GET", null, session, CrmCustomerDetail::class.java)
+        run {requireCustomerProfileServer(session);request<CrmCustomerDetail>("/crm/customers/$id", "GET", null, session, CrmCustomerDetail::class.java).let {it.copy(customer=it.customer.forDisplay(session.role))}}
     internal fun crmService(session: Session, id: Long): CrmServiceDetail =
         request("/crm/services/$id", "GET", null, session, CrmServiceDetail::class.java)
     internal fun saveCrmCustomer(session: Session, id: Long?, input: CrmCustomerInput): CrmCustomer =
-        request("/crm/customers" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmCustomer::class.java)
+        run {requireCustomerProfileServer(session);request<CrmCustomer>("/crm/customers" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmCustomer::class.java).forDisplay(session.role)}
     internal fun saveCrmService(session: Session, id: Long?, input: CrmServiceInput): CrmServiceDetail =
         request("/crm/services" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmServiceDetail::class.java)
     internal fun crmServiceStatus(session: Session, id: Long, status: String, actualAt: String?): CrmServiceDetail =
@@ -198,6 +222,18 @@ class ApiClient(address: String) {
     }
     fun panels(session: Session): PanelMap = request("/panels/map","GET",null,session,PanelMap::class.java)
     fun taskReviews(session: Session): List<DispatchTask> = request("/tasks/reviews","GET",null,session,object:TypeToken<List<DispatchTask>>(){}.type)
+    fun requestCompletion(session: Session,id: Long): DispatchTask {
+        require(id>0) {"无效的任务编号"}
+        val result: DispatchTask=request("/tasks/$id/complete","POST",emptyMap<String,String>(),session,DispatchTask::class.java)
+        val valid = if (session.role == "FOUNDER") {
+            result.status == "done" && result.reviewStatus == "none" && result.progress == 100
+        } else {
+            result.reviewStatus == "pending_done" && result.status != "done"
+        }
+        if (result.id != id || result.createdBy != session.userId || !valid)
+            throw ApiException(502,"完成申请响应不一致，请刷新确认")
+        return result
+    }
     fun approveTask(session: Session, id: Long, note: String): DispatchTask {
         require(id>0) {"无效的任务编号"}
         return request("/tasks/$id/approve","POST",mapOf("note" to note),session,DispatchTask::class.java)

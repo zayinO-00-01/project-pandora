@@ -27,6 +27,7 @@ data class EditBuffer(val server: String, val userId: Long, val logId: Long?, va
 
 data class TaskApprovalExpiry(val closedAt: String, val reason: String)
 
+data class TaskMilestone(val at:String,val actor:String,val description:String)
 data class DispatchTask(val id: Long, val title: String, val detail: String, val priority: String,
     val status: String, val dueAt: String?, val progress: Int?, val progressNote: String,
     val createdBy: Long, val assigneeId: Long, val creatorName: String, val assigneeName: String,
@@ -36,7 +37,7 @@ data class DispatchTask(val id: Long, val title: String, val detail: String, val
     val reviewStatus: String? = "none", val reviewReason: String? = null, val reviewedBy: Long? = null,
     val lifecycleReviewedAt: String? = null, val deleted: Boolean = false, val pendingChange: String? = null,
     val label: WorkLabel? = null, val keywords: List<TaskKeyword>? = null, val startAt: String? = null,val labelIds: List<Long>? = null,
-    val assigneeIds: List<Long>? = null, val approvalExpiryHistory: List<TaskApprovalExpiry>? = null) {
+    val assigneeIds: List<Long>? = null, val approvalExpiryHistory: List<TaskApprovalExpiry>? = null, val milestones:List<TaskMilestone>? = null) {
     fun responsibleIds(): Set<Long> = (assigneeIds.orEmpty()+assigneeId).toSet()
     fun isResponsible(userId: Long?): Boolean = userId!=null && (userId==assigneeId || userId in assigneeIds.orEmpty())
 }
@@ -60,7 +61,7 @@ data class NoticeNote(val id: Long, val myNote: String?)
 data class WorkLabel(val id: Long,val name: String,val color: String,val active: Boolean = true)
 data class TaskReview(val id: Long,val taskId: Long,val taskTitle: String,val applicantId: Long,val applicantName: String,val reviewerId: Long,val reviewerName: String,val operation: String,val payload: String,val status: String,val createdAt: String,val decidedAt: String?)
 fun reviewOperation(value: String)=when(value) {"CREATE"->"创建任务";"EDIT"->"编辑任务";"DELETE"->"删除任务";"KEYWORD_EDIT"->"修改他人关键词";"KEYWORD_DELETE"->"删除他人关键词";"PROGRESS"->"更新进度";"RESCHEDULE"->"任务改期";"LABELS"->"修改任务标签";else->"任务变更"}
-fun reviewStatus(value: String?)=when(value) {"pending"->"待审核";"approved"->"已批准";"canceled"->"已撤回";else->"已拒绝"}
+fun reviewStatus(value: String?)=when(value) {"pending"->"待审核";"approved"->"已批准";"canceled"->"已撤回";"expired"->"超时未批复";else->"已拒绝"}
 
 data class TaskKeyword(val id: Long,val text: String,val createdBy: Long)
 

@@ -43,7 +43,7 @@ class TaskTimeTests {
         mvc.perform(post("/api/v1/tasks").header("Authorization",token("founder")).contentType(MediaType.APPLICATION_JSON)
             .content(json.writeValueAsString(body().put("startAt",deadline.minusSeconds(600).toString()).put("dueAt",deadline.toString())))).andExpect(status().isBadRequest());
     }
-    @Test void expiredCreationRequestCanBeRejectedButCannotBeApproved() throws Exception {
+    @Test void expiredCreationCannotBeManuallyDecided() throws Exception {
         long id=create("staff",body()).get("id").asLong();
         var now=java.time.Instant.now();
         jdbc.update("UPDATE dispatch_tasks SET start_at=?,due_at=? WHERE id=?",
@@ -54,7 +54,7 @@ class TaskTimeTests {
         mvc.perform(put(path).header("Authorization",reviewer).contentType(MediaType.APPLICATION_JSON)
             .content("{\"decision\":\"approved\"}")).andExpect(status().isBadRequest());
         mvc.perform(put(path).header("Authorization",reviewer).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"decision\":\"rejected\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.approvalStatus").value("rejected"));
+            .content("{\"decision\":\"rejected\"}")).andExpect(status().isConflict());
     }
     @Test void assigneeMovesDeadlineAfterTheirManagersApproval() throws Exception {
         var original=create("founder",body()); long id=original.get("id").asLong();

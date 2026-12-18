@@ -62,30 +62,56 @@ class TaskReviewTests {
             .andExpect(status().is(expected));
     }
 
-    @Test void progressIsReviewedByCurrentAssigneeManagerAndCompletedTaskCanReopen() throws Exception {
+    @Test void founderCompletesOwnStartedTaskWithoutAnApproval() throws Exception {
+        var founder = login("founder");
+        var staff = login("staff");
+        long id = create(founder, staff.get("userId").asLong(), "创始人派发的任务").get("id").asLong();
+        String path = "/api/v1/tasks/" + id + "/complete";
+        mvc.perform(post(path).header("Authorization", token(founder))).andExpect(status().isConflict());
+        TaskPolicyTestSupport.start(tasks, id);
+        mvc.perform(post(path).header("Authorization", token(staff))).andExpect(status().isForbidden());
+        mvc.perform(post(path).header("Authorization", token(founder))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("done")).andExpect(jsonPath("$.progress").value(100))
+            .andExpect(jsonPath("$.reviewStatus").value("none")).andExpect(jsonPath("$.lifecycleReviewedAt").isNotEmpty());
+        mvc.perform(get("/api/v1/tasks/" + id).header("Authorization", token(staff))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.milestones[0].description").value("创始人直接完成任务"));
+        mvc.perform(post(path).header("Authorization", token(founder))).andExpect(status().isConflict());
+    }
+
+    @Test void onlyCreatorAfterStartCanRequestCompletionAndOnlyTheirManagerApproves() throws Exception {
         var team=login("team_lead");var staff=login("staff");var leader=login("leader");
         long id=create(team,staff.get("userId").asLong(),"验收任务").get("id").asLong();
-        var unchanged=progress(staff,id,"done",100,"完成");
-        assertThat(unchanged.get("status").asText()).isEqualTo("todo");
-        assertThat(unchanged.get("reviewStatus").asText()).isEqualTo("none");
+        String path="/api/v1/tasks/"+id+"/complete";
+        mvc.perform(post(path).header("Authorization",token(team))).andExpect(status().isConflict());
+        TaskPolicyTestSupport.start(tasks,id);
+        mvc.perform(post(path).header("Authorization",token(staff))).andExpect(status().isForbidden());
+        for (var payload : java.util.List.of(Map.of("progress",100,"progressNote","legacy"),Map.of("status","done","progressNote","done")))
+            mvc.perform(put("/api/v1/tasks/"+id+"/progress").header("Authorization",token(staff))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(payload))).andExpect(status().isConflict());
+        mvc.perform(post(path).header("Authorization",token(team))).andExpect(status().isOk());
+        mvc.perform(post(path).header("Authorization",token(team))).andExpect(status().isConflict());
         assertThat(reviews(team).isEmpty()).isTrue();
-        long review=TaskPolicyTestSupport.pendingReview(mvc,json,id,"team_lead");
-        mvc.perform(put("/api/v1/task-reviews/"+review).header("Authorization",token(leader)).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"approved\"}")).andExpect(status().isForbidden());
-        TaskPolicyTestSupport.decide(mvc,json,id,"team_lead","approved");
+        assertThat(reviews(leader).get(0).path("reviewStatus").asText()).isEqualTo("pending_done");
+        assertThat(reviews(leader).get(0).path("status").asText()).isEqualTo("todo");
+        review(team,id,"approve","",403);
+        review(leader,id,"approve","",200);
         assertThat(TaskPolicyTestSupport.task(mvc,json,id,"staff").get("status").asText()).isEqualTo("done");
-        assertThat(progress(staff,id,"doing",40,"重新处理").get("status").asText()).isEqualTo("done");
-        TaskPolicyTestSupport.decide(mvc,json,id,"team_lead","approved");
-        assertThat(TaskPolicyTestSupport.task(mvc,json,id,"staff").get("status").asText()).isEqualTo("doing");
+        mvc.perform(post(path).header("Authorization",token(team))).andExpect(status().isConflict());
     }
 
     @Test void rejectedCompletionPreservesEffectiveFeedbackAndAllowsResubmission() throws Exception {
         var team=login("team_lead");var staff=login("staff");
         long id=create(team,staff.get("userId").asLong(),"驳回任务").get("id").asLong();
         progress(staff,id,"doing",40,"先前进度");TaskPolicyTestSupport.decide(mvc,json,id,"team_lead","approved");
-        var original=TaskPolicyTestSupport.task(mvc,json,id,"staff");
-        assertThat(progress(staff,id,"done",null,"完成")).isEqualTo(original);
-        TaskPolicyTestSupport.decide(mvc,json,id,"team_lead","rejected");
-        assertThat(TaskPolicyTestSupport.task(mvc,json,id,"staff")).isEqualTo(original);
+        TaskPolicyTestSupport.start(tasks,id);
+        String path="/api/v1/tasks/"+id+"/complete";
+        mvc.perform(post(path).header("Authorization",token(team))).andExpect(status().isOk());
+        review(login("leader"),id,"reject","补充报告",200);
+        var returned=TaskPolicyTestSupport.task(mvc,json,id,"staff");
+        assertThat(returned.get("progress").asInt()).isEqualTo(40);
+        assertThat(returned.get("progressNote").asText()).isEqualTo("先前进度");
+        mvc.perform(post(path).header("Authorization",token(team))).andExpect(status().isOk());
+        review(login("leader"),id,"reject","继续处理",200);
         progress(staff,id,"doing",60,"继续处理");TaskPolicyTestSupport.decide(mvc,json,id,"team_lead","approved");
         assertThat(TaskPolicyTestSupport.task(mvc,json,id,"staff").get("progress").asInt()).isEqualTo(60);
     }
@@ -140,7 +166,7 @@ class TaskReviewTests {
     @Test void founderDeletesAnyTaskAndEventsAreRecorded() throws Exception {
         var team = login("team_lead"); var staff = login("staff"); var founder = login("founder");
         long id = create(team, staff.get("userId").asLong(), "创始人删除").get("id").asLong();
-        progress(staff, id, "done", 100, "完成");
+        progress(staff, id, "doing", 80, "进行中");
         var types = events.findByTaskIdOrderByIdAsc(id).stream().map(e -> e.getEventType()).toList();
         assertThat(types).contains("created", "review_requested");
         assertThat(events.findByTaskIdOrderByIdAsc(id)).isNotEmpty();

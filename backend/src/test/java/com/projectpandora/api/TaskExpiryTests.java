@@ -31,6 +31,7 @@ class TaskExpiryTests {
     @Autowired JdbcTemplate db;
     @Autowired TaskExpiryService expiry;
     @Autowired EntityManager em;
+    @Autowired com.projectpandora.api.notification.NotificationService notifications;
 
     long create(String actor) throws Exception {
         var payload=json.createObjectNode().put("title","超时审批测试").put("assigneeId",users.findByUsername("staff").orElseThrow().getId())
@@ -76,7 +77,7 @@ class TaskExpiryTests {
         assertThat(db.queryForObject("select count(*) from task_events where task_id=? and event_type='approval_expired' and actor_id is null",
             Integer.class,id)).isEqualTo(1);
         assertThat(db.queryForObject("select label_ids from content_label_sets where kind='task' and content_id=?",String.class,id)).isEqualTo("[42]");
-        assertThat(db.queryForObject("select count(*) from notifications where task_id=? and user_id=? and type='task_approval_pending'",Integer.class,id,manager)).isEqualTo(1);
+        assertThat(db.queryForObject("select count(*) from notifications where task_id=? and user_id=? and type='task_approval_pending'",Integer.class,id,manager)).isZero();
         assertThat(db.queryForObject("select count(*) from notifications where task_id=? and user_id=? and type='task_creation_expired'",Integer.class,id,creator)).isEqualTo(1);
 
         mvc.perform(get("/api/v1/tasks").header("Authorization",token("staff")))
@@ -89,6 +90,29 @@ class TaskExpiryTests {
         mvc.perform(get("/api/v1/tasks/pending-approvals").header("Authorization",token("team_lead")))
             .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
         decide(id,"approved","").andExpect(status().isConflict());
+    }
+
+    @Test void proposedDeadlineClosesOnlyThePendingRequestOnce() throws Exception {
+        long id=create("staff");
+        decide(id,"approved","").andExpect(status().isOk());
+        long creator=users.findByUsername("staff").orElseThrow().getId();
+        long manager=users.findByUsername("team_lead").orElseThrow().getId();
+        db.update("insert into task_reviews(task_id,applicant_id,reviewer_id,operation,payload,status,base_version,created_at) "
+            +"values(?,?,?,'RESCHEDULE',?,'pending',0,CURRENT_TIMESTAMP)",id,creator,manager,
+            json.createObjectNode().put("dueAt",Instant.now().minusSeconds(1).toString()).toString());
+        notifications.notifyUser(manager,"task-review","任务待审核","改期申请",id);
+        notifications.notifyUser(manager,"task-review","任务审核已批准","历史结果",id);
+        em.flush();
+        long request=db.queryForObject("select id from task_reviews where task_id=?",Long.class,id);
+        mvc.perform(put("/api/v1/task-reviews/"+request).header("Authorization",token("team_lead"))
+            .contentType(MediaType.APPLICATION_JSON).content(json.createObjectNode().put("status","approved").toString()))
+            .andExpect(status().isConflict());
+        expiry.expirePendingCreationTasks();
+        expiry.expirePendingCreationTasks();
+        em.flush();
+        assertThat(db.queryForList("select title from notifications where task_id=? and type='task-review'",String.class,id)).containsExactly("任务审核已批准");
+        assertThat(db.queryForObject("select status from task_reviews where task_id=?",String.class,id)).isEqualTo("expired");
+        assertThat(db.queryForObject("select count(*) from notifications where task_id=? and user_id=? and type='task_review_expired'",Integer.class,id,creator)).isEqualTo(1);
     }
 
     @Test void automaticClosureHistorySurvivesResubmission() throws Exception {
@@ -125,7 +149,7 @@ class TaskExpiryTests {
 
         assertThat(db.queryForObject("select approval_status from dispatch_tasks where id=?",String.class,future)).isEqualTo("pending");
         assertThat(db.queryForObject("select approval_status from dispatch_tasks where id=?",String.class,approved)).isEqualTo("approved");
-        assertThat(db.queryForObject("select review_status from dispatch_tasks where id=?",String.class,approved)).isEqualTo("pending_change");
+        assertThat(db.queryForObject("select review_status from dispatch_tasks where id=?",String.class,approved)).isEqualTo("none");
         assertThat(db.queryForObject("select approval_note from dispatch_tasks where id=?",String.class,approved)).isEqualTo("manual approval");
         assertThat(db.queryForObject("select approval_note from dispatch_tasks where id=?",String.class,rejected)).isEqualTo("manual rejection");
         assertThat(db.queryForObject("select approval_status from dispatch_tasks where id=?",String.class,deleted)).isEqualTo("pending");

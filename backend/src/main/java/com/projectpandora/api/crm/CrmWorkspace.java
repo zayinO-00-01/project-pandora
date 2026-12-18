@@ -117,9 +117,10 @@ class CrmWorkspace {
         if (!fields.contains("name") && !fields.contains("contactName"))
             contact = contact.isBlank() ? "" : contact.substring(0, contact.offsetByCodePoints(0, 1)) + "**";
         var allowed = new HashSet<>(fields);
+        allowed.add("gender");
         if (fields.contains("contactName")) allowed.add("name"); // 0.10.54 uses name for the contact field too.
         return new CustomerView(row.id(), row.kind(), row.name(), contact, phone, editable, canRegisterService, row.createdAt(),
-            visibleField(fields, "companyName", row.companyName()), visibleField(fields, "gender", row.gender()),
+            visibleField(fields, "companyName", row.companyName()), row.gender(),
             visibleField(fields, "jobTitle", row.jobTitle()), visibleField(fields, "idNumber", row.idNumber()),
             visibleField(fields, "email", row.email()), visibleField(fields, "cooperation", row.cooperation()), Set.copyOf(allowed), grantEndsAt, remaining);
     }
@@ -227,6 +228,45 @@ class CrmWorkspace {
         return view(scope, visibility(scope), customer(id));
     }
 
+    record AccessChange(Boolean visible, Boolean fullContact, Set<String> fields, String startsAt, String endsAt) {}
+    @Transactional
+    public void updateAccess(long customerId, long userId, AccessChange change) {
+        db.lock();
+        if (change.visible()==null || change.fields()==null || change.fullContact()==null) throw bad("请核对授权范围");
+        setViewer(customerId,userId,change.visible());
+        if (!change.visible()) return;
+        setContactViewer(customerId,userId,change.fullContact());
+        if (change.fields().isEmpty()) profiles.revoke(customerId,userId);
+        else profiles.save(customerId,new CrmCustomerProfiles.GrantInput(userId,change.fields(),change.startsAt(),change.endsAt()));
+    }
+
+    record Dashboard(List<Long> followCustomerIds, List<Long> pendingServiceIds, List<Long> confirmedServiceIds,
+                     List<ServiceView> services, List<CrmCommerce.Entitlement> entitlements, boolean canAssignPlan) {}
+    @Transactional(readOnly=true)
+    public Dashboard dashboard(CrmCommerce commerce) {
+        var scope=access.business();
+        var rows=services("",null);
+        var confirmed=new HashSet<>(db.values(Long.class,"SELECT service_id FROM crm_service_confirmations"));
+        var pending=rows.stream().filter(r -> "PENDING".equals(r.status())).toList();
+        return new Dashboard(pending.stream().map(ServiceView::customerId).distinct().toList(),
+            pending.stream().map(ServiceView::id).filter(id -> !confirmed.contains(id)).toList(),
+            pending.stream().map(ServiceView::id).filter(confirmed::contains).toList(), rows,
+            commerce.entitlements(rows.stream().map(ServiceView::id).collect(java.util.stream.Collectors.toSet())),
+            scope.founder() || scope.may(CrmAccess.IMPORT));
+    }
+    @Transactional
+    public void confirmArrangement(long id) {
+        db.lock();
+        var scope=access.business();
+        var row=visibleService(scope,visibility(scope),id);
+        if (!scope.maySeeOwner(row.ownerId())) throw denied();
+        if (!"PENDING".equals(row.status())) throw conflict("只能确认待服务的安排");
+        if (db.number("SELECT COUNT(*) FROM crm_service_confirmations WHERE service_id=?",id)==0) {
+            db.write("INSERT INTO crm_service_confirmations(service_id,actor_id,confirmed_at) VALUES (?,?,?)",id,scope.id(),now());
+            db.audit(scope.id(),"CONFIRM_SERVICE","service="+id);
+        }
+    }
+
     List<Long> viewers(long customerId) {
         if (!access.business().founder()) throw denied();
         customer(customerId);
@@ -281,6 +321,7 @@ class CrmWorkspace {
                 && CrmCommerce.hasOutstandingReceivable(db, customerId)
                 && !access.hasOtherFinanceHandler(userId, customerId))
                 throw conflict("该客户还有未结款项，请先为另一位有财务权限的员工开通客户可见权限");
+            profiles.revoke(customerId,userId);
             db.write("DELETE FROM crm_customer_visibility WHERE customer_id=? AND user_id=?", customerId, userId);
             db.audit(scope.id(), "CUSTOMER_REVOKE", "customer=" + customerId + "; user=" + userId);
         }
@@ -377,12 +418,15 @@ class CrmWorkspace {
         db.write("INSERT INTO crm_service_events (service_id,customer_id,actor_id,event_type,detail,recorded_at) VALUES (?,?,?,?,?,?)",
             id, customerId, scope.id(), type, text, now());
     }
-    private Set<Long> participants(Scope scope, Long serviceId, Set<Long> ids) {
+    private Set<Long> participants(Scope scope, long customerId, Set<Long> ids, Set<Long> prior) {
         var people = ids == null ? Set.<Long>of() : ids;
         if (people.size() > 30 || people.stream().anyMatch(Objects::isNull)) throw bad("最多选择 30 位有效参与人");
-        var prior = serviceId == null ? List.<Long>of() :
-            db.values(Long.class, "SELECT user_id FROM crm_service_members WHERE service_id=?", serviceId);
-        people.stream().filter(id -> !prior.contains(id)).forEach(scope::active);
+        if (prior.containsAll(people)) return people;
+        var viewers = Set.copyOf(db.values(Long.class, "SELECT user_id FROM crm_customer_visibility WHERE customer_id=?", customerId));
+        var missing = people.stream().filter(id -> !prior.contains(id))
+            .filter(id -> scope.active(id).getRole() != Role.FOUNDER && !viewers.contains(id))
+            .map(scope::name).sorted().toList();
+        if (!missing.isEmpty()) throw bad(String.join("、", missing) + "尚无客户可见权限，请先由创始人授权。");
         return people;
     }
     private void saveParticipants(long id, Set<Long> people) {
@@ -423,7 +467,9 @@ class CrmWorkspace {
             checkServiceCustomer(scope, all, input.customerId());
         if (input.kind() == null || !SERVICE_KINDS.contains(input.kind())) throw bad("请选择业务类型");
         var date = scheduled(input.scheduledAt());
-        var people = participants(scope, id, input.participantIds());
+        var existing = previous != null && previous.customerId() == input.customerId()
+            ? all.participants().getOrDefault(id, Set.of()) : Set.<Long>of();
+        var people = participants(scope, input.customerId(), input.participantIds(), existing);
         String text = required(input.description(), 2000, "服务说明");
         if (id == null) {
             id = db.insert("""
@@ -436,12 +482,21 @@ class CrmWorkspace {
             checkDescription(previous, input.customerId(), text);
             if (input.customerId() != previous.customerId())
                 event(id, previous.customerId(), scope, "UPDATED", "原说明：" + previous.description());
+            db.write("DELETE FROM crm_service_confirmations WHERE service_id=?",id);
             db.write("UPDATE crm_services SET customer_id=?,kind=?,scheduled_at=?,description=? WHERE id=?",
                 input.customerId(), input.kind(), date, text, id);
             db.write("DELETE FROM crm_service_members WHERE service_id=?", id);
             event(id, input.customerId(), scope, "UPDATED", "修改服务安排");
         }
         saveParticipants(id, people);
+        if (scope.founder()) {
+            var time = date.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            for (long person : people) {
+                if (person == scope.id() || existing.contains(person)) continue;
+                notifications.notifyReference(person, "crm-service-assigned", "新的接待任务",
+                    "创始人已安排你参与接待，计划时间为 " + time + "（北京时间）。请查看服务安排。", id);
+            }
+        }
         return serviceDetail(scope, id);
     }
     @Transactional
@@ -467,6 +522,7 @@ class CrmWorkspace {
         if (recipient.getRole() != Role.FOUNDER && !canSeeCustomer(recipient.getId(), row.customerId()))
             throw bad("请先由创始人给新负责人开通此客户的访问权限");
         String reason = required(input.reason(), 500, "转交原因");
+        db.write("DELETE FROM crm_service_confirmations WHERE service_id=?",id);
         db.write("UPDATE crm_services SET owner_id=?,handover_required=FALSE WHERE id=?", input.ownerId(), id);
         event(id, row.customerId(), scope, "TRANSFERRED", scope.name(row.ownerId()) + " → " + scope.name(input.ownerId()) + "：" + reason);
         notifications.notifyReference(input.ownerId(), "crm-service-transfer", "有服务转交给你",
@@ -516,6 +572,7 @@ class CrmWorkspace {
             throw conflict("已登记年卡使用的服务不能更改客户或实际时间");
         checkCashClassification(row, customer, row.kind());
         checkDescription(row, customer, text);
+        if (changedCustomer) participants(scope, customer, all.participants().getOrDefault(id, Set.of()), Set.of());
         event(id, row.customerId(), scope, "CORRECTED", "原因：" + reason + "\n原客户编号：" + row.customerId() + "\n原负责人编号：" + row.ownerId()
             + "\n原实际时间：" + row.actualAt() + "\n原说明：" + row.description());
         db.write("UPDATE crm_services SET customer_id=?,owner_id=?,actual_at=?,description=? WHERE id=?", customer, owner, date, text, id);

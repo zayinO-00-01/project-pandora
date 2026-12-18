@@ -156,8 +156,8 @@ class MidtermAcceptanceTests {
             case "TaskService.updateProgress" -> {
                 var t = task("founder", "founder");
                 var progress = Map.of("progress", v == 0 ? 50 : v == 1 ? 100 : 101, "status", v == 0 ? "doing" : "done", "progressNote", "验收进度");
-                var result = call("PUT", "/api/v1/tasks/" + t.path("id").asLong() + "/progress", "founder", progress, v == 2 ? 400 : 200);
-                if (v != 2) assertThat(result.path("progress").asInt()).isEqualTo(v == 0 ? 50 : 100);
+                var result = call("PUT", "/api/v1/tasks/" + t.path("id").asLong() + "/progress", "founder", progress, v == 2 ? 400 : v == 1 ? 409 : 200);
+                if (v == 0) assertThat(result.path("progress").asInt()).isEqualTo(50);
             }
             case "TaskService.requestChange" -> {
                 var t = task("founder", "staff"); var b = existingDefinition(t).put("title", "变更后");

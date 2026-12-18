@@ -69,7 +69,7 @@ try {
     $lanAddresses = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.AddressState -eq 'Preferred' }
     foreach ($address in $lanAddresses) { Write-Host "局域网：http://$($address.IPAddress):$Port（手机需与电脑同网）" }
     Push-Location (Join-Path $repoPath 'backend')
-    $demoOptions=@()
+    $demoOptions=@('--pandora.mall.demo=true')
     if($SeedExtraAccounts) {
         $demoOptions+='--pandora.demo.extra-accounts=true'
         Write-Host '新增演示账号：staff_demo2 / staff_demo3，密码 demo1234。'

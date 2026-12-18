@@ -15,7 +15,7 @@ import com.projectpandora.app.data.*
             listOf("今天","昨天","前天").forEachIndexed {offset,label->
                 val value=today().minusDays(offset.toLong()).toString()
                 val exists=logs.any {it.covers(value)}
-                FilterChip(selected=date==value,onClick={onSelect(value)},enabled=!exists,label={Column {Text(label);Text(value.takeLast(5)+if(exists)" · 已写" else "",style=MaterialTheme.typography.labelSmall)}})
+                FilterChip(modifier=Modifier.weight(1f),selected=date==value,onClick={onSelect(value)},enabled=!exists,label={Column(Modifier.fillMaxWidth(),horizontalAlignment=androidx.compose.ui.Alignment.CenterHorizontally) {Text(label);Text(value.takeLast(5)+if(exists)" · 已写" else "",style=MaterialTheme.typography.labelSmall)}})
             }
         }
         if(enabled && logs.any {it.covers(date)})Text("所选日期已有日志，请返回列表打开原日志。",color=MaterialTheme.colorScheme.error)

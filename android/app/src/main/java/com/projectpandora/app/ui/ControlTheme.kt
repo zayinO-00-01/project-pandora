@@ -38,11 +38,11 @@ import com.projectpandora.app.R
 object ConsoleTokens {
     val Navy=Color(0xFF142F3B)
     val NavyRaised=Color(0xFF213F4B)
-    val Paper=Color(0xFFF3EFE5)
+    val Paper=Color(0xFFF7F2E8)
     val LandingPaper=Color(0xFFF3EFE5)
-    val White=Color(0xFFFAF7EF)
+    val White=Color(0xFFF7F2E8)
     val Ink=Color(0xFF19313A)
-    val Muted=Color(0xFF566A70)
+    val Muted=Color(0xFF40555B)
     val Line=Color(0xFFC3D0D0)
     val Copper=Color(0xFFAA4929)
     val CopperLight=Color(0xFFFFB594)
@@ -51,7 +51,7 @@ object ConsoleTokens {
     val Night=Color(0xFF101F27)
     val NightSurface=Color(0xFF1A303A)
     val NightLine=Color(0xFF6B8993)
-    val NightMuted=Color(0xFF9BB1B8)
+    val NightMuted=Color(0xFFB4C5CB)
     val Error=Color(0xFFB32635)
     val ErrorLight=Color(0xFFFF8F9B)
     val ErrorPanel=Color(0xFFFFDADB)
@@ -143,12 +143,13 @@ val ConsoleDisplay=FontFamily(Font(R.font.noto_sans_sc,FontWeight.SemiBold,varia
     val feedback=LocalControlFeedback.current
     Button(onClick={feedback();onClick()},enabled=enabled,interactionSource=interaction,
         shape=MaterialTheme.shapes.small,border=BorderStroke(1.dp,MaterialTheme.colorScheme.primary.copy(alpha=0.35f)),
+        colors=ButtonDefaults.buttonColors(disabledContainerColor=MaterialTheme.colorScheme.surfaceVariant,disabledContentColor=MaterialTheme.colorScheme.onSurfaceVariant),
         elevation=ButtonDefaults.buttonElevation(defaultElevation=0.dp,pressedElevation=0.dp,disabledElevation=0.dp),
         modifier=modifier.heightIn(min=48.dp).graphicsLayer {scaleX=scale;scaleY=scale;translationY=if(pressed)1.dp.toPx() else 0f},contentPadding=contentPadding,content=content)
 }
 
 @Composable fun ScreenHeading(title: String, description: String) {
-    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.inkReadingSurface(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Text(title,style=MaterialTheme.typography.headlineSmall,fontFamily=ConsoleDisplay,fontWeight=FontWeight.SemiBold)
     }
 }
@@ -157,13 +158,13 @@ val ConsoleDisplay=FontFamily(Font(R.font.noto_sans_sc,FontWeight.SemiBold,varia
     contentPadding: PaddingValues=ButtonDefaults.ContentPadding,content: @Composable RowScope.()->Unit) {
     val feedback=LocalControlFeedback.current
     OutlinedButton(onClick={feedback();onClick()},modifier=modifier.heightIn(min=48.dp),enabled=enabled,
-        shape=MaterialTheme.shapes.small,colors=ButtonDefaults.outlinedButtonColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=0.92f),contentColor=MaterialTheme.colorScheme.onSurface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=0.6f)),contentPadding=contentPadding,content=content)
+        shape=MaterialTheme.shapes.small,colors=ButtonDefaults.outlinedButtonColors(containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.onSurface,disabledContainerColor=MaterialTheme.colorScheme.surface,disabledContentColor=MaterialTheme.colorScheme.onSurfaceVariant),border=BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=0.6f)),contentPadding=contentPadding,content=content)
 }
 
 
 @Composable fun ControlTextButton(onClick: ()->Unit,modifier: Modifier=Modifier,enabled: Boolean=true,
     shape: androidx.compose.ui.graphics.Shape=ButtonDefaults.textShape,
-    colors: ButtonColors=ButtonDefaults.textButtonColors(),contentPadding: PaddingValues=ButtonDefaults.TextButtonContentPadding,
+    colors: ButtonColors=ButtonDefaults.textButtonColors(containerColor=MaterialTheme.colorScheme.surface,disabledContainerColor=MaterialTheme.colorScheme.surface),contentPadding: PaddingValues=ButtonDefaults.TextButtonContentPadding,
     content: @Composable RowScope.()->Unit) {
     val feedback=LocalControlFeedback.current
     TextButton(onClick={feedback();onClick()},modifier=modifier.heightIn(min=48.dp),enabled=enabled,shape=shape,colors=colors,contentPadding=contentPadding,content=content)
@@ -177,5 +178,5 @@ val ConsoleDisplay=FontFamily(Font(R.font.noto_sans_sc,FontWeight.SemiBold,varia
 @Composable fun BackdropTextButton(onClick: ()->Unit,modifier: Modifier=Modifier,enabled: Boolean=true,
     contentPadding: PaddingValues=PaddingValues(horizontal=10.dp,vertical=6.dp),content: @Composable RowScope.()->Unit) {
     val shape=MaterialTheme.shapes.small
-    ControlTextButton(onClick=onClick,enabled=enabled,modifier=modifier.heightIn(min=48.dp).background(MaterialTheme.colorScheme.surface.copy(alpha=0.92f),shape).border(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=0.6f),shape),shape=shape,contentPadding=contentPadding,content=content)
+    ControlTextButton(onClick=onClick,enabled=enabled,modifier=modifier.heightIn(min=48.dp).background(MaterialTheme.colorScheme.surface,shape).border(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=0.6f),shape),shape=shape,contentPadding=contentPadding,content=content)
 }

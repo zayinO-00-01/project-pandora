@@ -77,9 +77,9 @@ class TaskDemoTests {
         var doing = progress(staff, id, 50, "已检查一半");
         assertThat(doing.get("status").asText()).isEqualTo("doing");
         assertThat(list(leader).get(0).get("progressNote").asText()).isEqualTo("已检查一半");
-        var done = progress(staff, id, 100, "检查完成");
-        assertThat(done.get("status").asText()).isEqualTo("done");
-        assertThat(list(leader).get(0).get("progress").asInt()).isEqualTo(100);
+        var done = progress(staff, id, 90, "等待验收");
+        assertThat(done.get("status").asText()).isEqualTo("doing");
+        assertThat(list(leader).get(0).get("progress").asInt()).isEqualTo(90);
         for (String field : new String[]{"id", "title", "detail", "priority", "dueAt", "createdBy", "assigneeId", "createdAt"})
             assertThat(done.get(field)).as(field).isEqualTo(task.get(field));
         assertThat(progress(staff, id, 0, "重新检查").get("status").asText()).isEqualTo("todo");
@@ -194,7 +194,7 @@ class TaskDemoTests {
         var leader=login("team_lead"); var staff=login("staff");
         var task=create(leader,staff,"状态优先任务"); long id=task.get("id").asLong();
         assertThat(task.get("progress").isNull()).isTrue();
-        for (String state : new String[]{"doing", "done", "todo"}) {
+        for (String state : new String[]{"doing", "todo"}) {
             var result=json.readTree(mvc.perform(put("/api/v1/tasks/"+id+"/progress")
                 .header("Authorization",token(staff)).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(Map.of("status",state,"progressNote","实际工作说明"))))

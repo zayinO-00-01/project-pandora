@@ -19,7 +19,7 @@ import com.projectpandora.app.data.*
     if(editing && profile!=null)EditOwnProfile(profile,state,model) {editing=false}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            SmallBackButton(onClick={model.screen("day")})
+            SmallBackButton(onClick={model.screen("profile")})
             ControlTextButton(onClick={editing=true},enabled=profile!=null && !state.saving && !state.developmentPreview) {Text("编辑")}
         }
         if(state.profileLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -32,9 +32,7 @@ import com.projectpandora.app.data.*
                 }
                 HorizontalDivider()
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-                    val ownAvatar = state.myProfile?.takeIf { it.id == profile.id }?.avatarData
-                    ContactAvatar(DirectoryContact(profile.id, profile.username, profile.displayName, profile.role,
-                        profile.managerId, profile.managerName, profile.phone, profile.avatar, ownAvatar ?: profile.avatarImage), 56)
+                    ContactAvatar(assigneeAvatarContact(UserSummary(profile.id,profile.username,profile.displayName,profile.role),state),56)
                     Column {
                         Text(profile.displayName ?: profile.username,style=MaterialTheme.typography.titleLarge)
                         Text(AppRoles.label(profile.role),color=MaterialTheme.colorScheme.secondary)
@@ -61,8 +59,8 @@ import com.projectpandora.app.data.*
     }
 }
 
-@Composable private fun ArchiveField(label: String,value: String?) {
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+@Composable internal fun ArchiveField(label: String,value: String?,modifier:Modifier=Modifier) {
+    Row(modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Text(label,modifier=Modifier.width(90.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value?.takeIf {it.isNotBlank()} ?: "未填写",modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
     }

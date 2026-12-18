@@ -16,9 +16,17 @@ fun taskNoteDraftKey(server: String,userId: Long,taskId: Long)="task-note:${serv
 
 data class NotificationDestination(val screen: String,val taskId: Long? = null,val referenceId: Long? = null)
 internal const val CRM_SERVICE_TRANSFER = "crm-service-transfer"
+internal const val CRM_CUSTOMER_GRANT = "crm-customer-grant"
+internal const val CRM_SERVICE_ASSIGNED = "crm-service-assigned"
+internal fun AppNotification.isCrmNotice() = when(type) {
+    CRM_SERVICE_TRANSFER, CRM_CUSTOMER_GRANT, CRM_SERVICE_ASSIGNED -> true
+    else -> false
+}
 fun notificationDestination(n: AppNotification): NotificationDestination = when {
     n.type=="view-request" -> NotificationDestination("organization",referenceId=n.referenceId)
-    n.type==CRM_SERVICE_TRANSFER -> n.referenceId?.takeIf { it > 0 }
+    n.type==CRM_CUSTOMER_GRANT -> n.referenceId?.takeIf {it>0}
+        ?.let { NotificationDestination("crm-customer",referenceId=it) } ?: NotificationDestination("inbox")
+    n.type==CRM_SERVICE_TRANSFER || n.type==CRM_SERVICE_ASSIGNED -> n.referenceId?.takeIf { it > 0 }
         ?.let { NotificationDestination("crm-service",referenceId=it) } ?: NotificationDestination("inbox")
     n.taskId!=null -> NotificationDestination("tasks",taskId=n.taskId)
     else -> NotificationDestination("inbox")

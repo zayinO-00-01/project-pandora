@@ -12,7 +12,9 @@ context: |
   一期基线：main 2fa2104，Android 0.10.25 (88)，Flyway 到 V29。
   FOUNDER、DEPT_HEAD、TEAM_LEAD、STAFF 使用 Android；ADMIN 使用 Web 维护账号、组织和公司事项。
   业务权限按实际直属上级关系及业务规则判定；任务创建和变更按对应的直属上级审批规则执行。
-  二期 CRM 不属于一期已实现能力。
+  二期 CRM 与月历按需加载分别跟踪 phase2-crm、calendar-on-demand，验收状态以各自 tasks 和 verification 为准。
+  任务进度不等于完成。仅创建人提交完成，创始人完成自建任务免审。客户基础可见包含性别，字段撤权不同于收回客户权限。
+  points-mall 从 0.10.60 起通过服务端同步，模拟支付与 Web 外部订单导入分别验收。
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.

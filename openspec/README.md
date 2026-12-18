@@ -2,6 +2,25 @@
 
 本目录采用 [OpenSpec](https://openspec.dev/) 规范驱动开发约定。
 
+## 2026-12-18 进度与验收
+
+| 变更 | 记录 | 状态 |
+|---|---|---|
+| 二期 CRM | [需求场景](changes/phase2-crm/specs/company-business-entry/spec.md) · [任务](changes/phase2-crm/tasks.md) · [验收](changes/phase2-crm/verification.md) | 0.10.61 已接入我的业务、会员权益、待办与交接，待真机验收 |
+| 公司月历 | [性能对照](changes/calendar-on-demand/verification.md) · [任务](changes/calendar-on-demand/tasks.md) | 等待同一手机对比和手势验收 |
+| 积分商城 | [P1 提案](changes/points-mall/proposal.md) · [任务](changes/points-mall/tasks.md) | 已接入服务端；支付与发货为模拟 |
+
+答辩可用「创始人完成自己创建的任务」展示一次完整变更：[问题](changes/archive/2026-12-16-task-completion-review/proposal.md) → [设计](changes/archive/2026-12-16-task-completion-review/design.md) → [场景](changes/archive/2026-12-16-task-completion-review/specs/task-dispatch/spec.md) → [任务和测试](changes/archive/2026-12-16-task-completion-review/tasks.md) → [正式规格](specs/task-dispatch/spec.md)。这是根据已有实现和报告补记的变更，不代表此前每一步都有事前记录。
+
+以下四项已在一期规格中体现。12 月 16 日只归档原材料，不再套用旧增量；归档日期不是原交付日期。
+
+| 历史变更 | 核对依据 |
+|---|---|
+| [账号与角色](changes/archive/2026-12-16-admin-web-app-clients/tasks.md) | [账号规格](specs/user-admin/spec.md)、[角色联调](../docs/本周功能验收-2026-11-12.md)；二期业务 Web 权限另见 CRM 增量。 |
+| [进度与日期交互](changes/archive/2026-12-16-human-friendly-task-feedback/tasks.md) | [10 月交付记录](../docs/backlog.md)、[工作台](specs/human-friendly-workspace/spec.md)；完成审核以新任务规格为准。 |
+| [备注与通知](changes/archive/2026-12-16-workflow-notes-and-notification-fixes/tasks.md) | [0.8.2 接口和构建验证](../docs/MVP验收.md)、[工作台规则](specs/workspace-planning/spec.md)。 |
+| [登录与日志窗口](changes/archive/2026-12-16-login-polish-log-window/tasks.md) | [登录验证](../docs/水墨播放与居中登录.md)、[背景验证](../docs/水墨鹭鸟动画.md)；历史七天规则已由[三天创建、24 小时编辑](specs/log-demo/spec.md)取代。 |
+
 ## 结构
 
 ```
@@ -25,7 +44,13 @@ openspec/
 
 本目录只保留项目需求规格和变更记录。各成员的 AI 工具配置、技能和记忆在个人环境维护，不随项目提交；使用不同编辑器不需要在仓库生成工具目录。
 
-用命令行时，在项目根目录执行 `npx @fission-ai/openspec@latest`。不装也可以，规格就是 Markdown。
+已安装 CLI 时，在项目根目录用 PowerShell 查看进度。`status` 检查文档是否齐全；`validate` 检查格式。实际完成情况查 `tasks.md` 和测试记录。
+
+```powershell
+openspec.cmd list
+openspec.cmd status --change phase2-crm
+openspec.cmd validate --all --strict --no-interactive
+```
 
 1. 新建 `changes/<id>/`，写 proposal → specs → design → tasks
 2. 按 tasks 实现并勾选；勾选不等于合格，要有测试记录

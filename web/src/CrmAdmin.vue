@@ -21,7 +21,7 @@ const sections = computed(() => [
   ['imports', '商城导入', permissions('SHOP_IMPORT')],
   ['finance', permissions('FINANCE') ? '财务台账' : '经营汇总', props.capabilities.revenue],
   ['contracts', '员工与合同', permissions('CONTRACTS')],
-  ['grants', '二期授权', props.capabilities.administrator],
+  ['grants', '业务授权', props.capabilities.administrator],
 ].filter(([, , allowed]) => allowed));
 const tab = ref(sections.value[0]?.[0]);
 const busy = ref(false), error = ref(''), success = ref('');
@@ -83,10 +83,10 @@ function demoCsv() {
   const today = shanghaiToday();
   const header = 'source,memberNumber,orderNumber,product,status,amount,refundAmount,paidOn,refundedOn,name,phone,ownerId';
   const lines = [
-    `demo,m001,a001,ANNUAL_CARD,PAID,600,,${today},,演示客户林晴,19900000001,${demoOwner.value}`,
-    `demo,m001,m001,MEMBERSHIP,PAID,99,,${today},,演示客户林晴,19900000001,${demoOwner.value}`,
+    `mall,m001,a001,ANNUAL_CARD,PAID,600,,${today},,林晴,19900000001,${demoOwner.value}`,
+    `mall,m001,m001,MEMBERSHIP,PAID,99,,${today},,林晴,19900000001,${demoOwner.value}`,
   ];
-  download(new Blob(['\uFEFF', header, '\r\n', lines.join('\r\n'), '\r\n'], { type: 'text/csv;charset=utf-8' }), 'CRM-商城订单样例.csv');
+  download(new Blob(['\uFEFF', header, '\r\n', lines.join('\r\n'), '\r\n'], { type: 'text/csv;charset=utf-8' }), 'CRM-商城订单模板.csv');
 }
 function importCsv(apply) {
   run(async () => {
@@ -316,7 +316,7 @@ onMounted(() => activate(tab.value));
 
 <template>
   <section class="crm-admin" aria-label="客户与业务管理">
-    <h1>{{ capabilities.administrator ? '二期模块授权' : '客户与业务管理' }}</h1>
+    <h1>{{ capabilities.administrator ? '业务权限管理' : '客户与业务管理' }}</h1>
     <nav v-if="sections.length > 1" class="crm-actions" aria-label="业务模块">
       <button v-for="[key, name] in sections" :key="key" class="button" :disabled="busy" :aria-pressed="tab === key"
         :class="tab === key ? 'primary' : 'secondary'" @click="activate(key)">{{ name }}</button>
@@ -340,10 +340,10 @@ onMounted(() => activate(tab.value));
         </template>
         <div v-else class="crm-actions">
           <details>
-            <summary>演示 CSV</summary>
-            <label>样例负责人<select v-model="demoOwner" :disabled="busy"><option :value="null">请选择</option>
+            <summary>订单导入模板</summary>
+            <label>负责人<select v-model="demoOwner" :disabled="busy"><option :value="null">请选择</option>
               <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}（{{ m.id }}）</option></select></label>
-            <button class="button secondary" :disabled="busy || !demoOwner" @click="demoCsv">下载样例 CSV</button>
+            <button class="button secondary" :disabled="busy || !demoOwner" @click="demoCsv">下载 CSV 模板</button>
           </details>
         </div>
         <div class="crm-actions">
