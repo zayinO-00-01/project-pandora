@@ -156,7 +156,7 @@ private val corners=RoundedCornerShape(14.dp)
             SmallBackButton(onClick={back()}); HeadingMall(page); Spacer(Modifier.weight(1f))
             if(page=="积分商城" || page=="我的订单") TextButton({load()},enabled=!busy) {Text("刷新")}
             if(founder && page=="积分商城") TextButton({load(destination="订单导出")},enabled=!busy) { Text("导出订单") }
-            if(page=="收货地址" && !fromCheckout) TextButton({addressEntry=false;page="积分商城"},enabled=!busy) {Text(if(customer==null) "积分商城 ›" else "客户积分商城 ›")}
+            if(customer==null && page=="收货地址" && !fromCheckout) TextButton({addressEntry=false;page="积分商城"},enabled=!busy) {Text("积分商城 ›")}
         }
         Text(buyer,color=clay,fontSize=12.sp)
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())

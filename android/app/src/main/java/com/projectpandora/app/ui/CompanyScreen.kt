@@ -10,7 +10,6 @@ import com.projectpandora.app.PandoraViewModel
 
 internal const val COMPANY_CALENDAR = "任务日历"
 internal const val COMPANY_CRM = "客户与活动"
-internal const val COMPANY_HR = "我的业务"
 
 @Composable
 internal fun CompanyScreen(
@@ -20,41 +19,30 @@ internal fun CompanyScreen(
     onTabChange: (String) -> Unit,
     onRefreshChanged: ((() -> Unit)?) -> Unit,
 ) {
-    val session = state.session ?: return
+    if(state.session==null) return
     val feedback = LocalControlFeedback.current
     val sections = rememberSaveableStateHolder()
-    var customerId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var serviceId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var businessTab by rememberSaveable { mutableIntStateOf(-1) }
+    var businessTab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         BusinessNavigation(section) { next ->
             if (next != section || next==COMPANY_CRM) {
                 feedback()
-                customerId = null
-                serviceId=null
-                businessTab = -1
+                businessTab = 0
                 onTabChange(next)
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().then(windowMotion(Triple(section,businessTab,customerId)))) {
+        Box(Modifier.weight(1f).fillMaxWidth().then(windowMotion(section to businessTab))) {
             when (section) {
-                COMPANY_CRM -> if(businessTab<0) {
-                    sections.SaveableStateProvider("activity-home") {
-                        StandaloneBusinessScreen(state,onRefreshChanged,onService={serviceId=it;businessTab=1},onCustomer={customerId=it;businessTab=0}) { businessTab=it }
+                COMPANY_CRM -> Column(Modifier.fillMaxSize()) {
+                    androidx.compose.material3.TabRow(selectedTabIndex=businessTab) {
+                        listOf("会员管理","服务跟进").forEachIndexed { index,title ->
+                            androidx.compose.material3.Tab(selected=businessTab==index,
+                                onClick={feedback();businessTab=index},text={androidx.compose.material3.Text(title)})
+                        }
                     }
-                } else {
-                    key(customerId,businessTab) {
-                        CompanyBusinessScreen(state,model,initialTab=businessTab, initialServiceId=serviceId,
-                            initialCustomerId=customerId,
-                            onRefreshChanged=onRefreshChanged,onExit={
-                                customerId=null
-                                serviceId=null
-                                businessTab=-1
-                            })
+                    key(businessTab) {
+                        CompanyBusinessScreen(state,model,initialTab=businessTab,onRefreshChanged=onRefreshChanged)
                     }
-                }
-                COMPANY_HR -> sections.SaveableStateProvider("my-business:${session.userId}") {
-                    MyBusiness(state,model,onRefreshChanged)
                 }
                 else -> sections.SaveableStateProvider("calendar") { CalendarScreen(state, model) }
             }

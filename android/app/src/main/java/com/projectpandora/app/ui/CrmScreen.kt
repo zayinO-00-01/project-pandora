@@ -32,20 +32,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal val crmServiceKinds = linkedMapOf("VISIT" to "企业参访", "BANQUET" to "私宴", "SALON" to "沙龙", "SHOW" to "演出观演", "OTHER" to "其他服务")
-internal val serviceStatuses = linkedMapOf("" to "全部", "PENDING" to "待服务", "COMPLETED" to "已完成", "CANCELLED" to "已取消")
+internal val crmServiceKinds = linkedMapOf("VISIT" to "企业参访", "BANQUET" to "私宴", "SALON" to "沙龙", "SHOW" to "演出观演", "OTHER" to "普通活动 / 其他服务")
+internal val serviceStatuses = linkedMapOf("" to "全部", "PENDING" to "待接待", "ACTIVE" to "进行中", "COMPLETED" to "已完成", "CANCELLED" to "已取消")
+private fun CrmService.phase()=if(status=="PENDING" && (confirmed || !latestNote.isNullOrBlank())) "ACTIVE" else status
 private val paymentStatuses = mapOf("NOT_APPLICABLE" to "不涉及收款", "UNPAID" to "未支付", "PARTIAL" to "部分支付",
     "PAID" to "已支付", "PARTIAL_REFUND" to "部分退款", "REFUNDED" to "已退款")
 private val products = mapOf("MEMBERSHIP" to "商城会员", "ANNUAL_CARD" to "演出年卡", "GENERAL" to "商城订单")
 internal fun crmTime(value: String?) = value?.replace('T', ' ')?.take(16).orEmpty()
 
-private enum class CrmAction { GRANT, CUSTOMER, SERVICE, COMPLETE, CANCEL, TRANSFER, NOTE, LINK, CORRECT, USE, REVERSE }
+private enum class CrmAction { GRANT, CUSTOMER, SERVICE, COMPLETE, CANCEL, TRANSFER, NOTE, CORRECT, USE, REVERSE }
 
 @Composable
 internal fun CompanyBusinessScreen(
     state: AppState, model: PandoraViewModel,
     initialServiceId: Long? = null, initialCustomerId: Long? = null, onExit: (() -> Unit)? = null, initialTab: Int=0,
-    initialEmployeeId: Long? = null, onRefreshChanged: ((() -> Unit)?) -> Unit = {},
+    initialEmployeeId: Long? = null, initialKind:String?=null, onRefreshChanged: ((() -> Unit)?) -> Unit = {},
 
 ) {
     val session = state.session ?: return
@@ -73,6 +74,8 @@ internal fun CompanyBusinessScreen(
     var customers by remember { mutableStateOf<List<CrmCustomer>>(emptyList()) }
     var services by remember { mutableStateOf<List<CrmService>>(emptyList()) }
     var members by remember { mutableStateOf<List<CrmMember>>(emptyList()) }
+    var benefits by rememberSaveable(route) { mutableStateOf(false) }
+    var tiers by remember {mutableStateOf<Map<Long,Int>>(emptyMap())}
     var customer by remember(route) { mutableStateOf<CrmCustomerDetail?>(null) }
     var service by remember(route) { mutableStateOf<CrmServiceDetail?>(null) }
     var access by remember(route) { mutableStateOf<CustomerAccess?>(null) }
@@ -80,6 +83,7 @@ internal fun CompanyBusinessScreen(
     var onlyGaps by rememberSaveable { mutableStateOf(false) }
     var onlyHandover by rememberSaveable { mutableStateOf(false) }
     var orders by remember(route) { mutableStateOf<List<CrmOrder>>(emptyList()) }
+    var autoRegister by rememberSaveable {mutableStateOf(initialKind!=null)}
     var action by remember(route) { mutableStateOf<CrmAction?>(null) }
     var orderTarget by remember(route) { mutableStateOf<CrmOrder?>(null) }
     var useTarget by remember(route) { mutableStateOf<CrmCardUse?>(null) }
@@ -137,6 +141,7 @@ internal fun CompanyBusinessScreen(
                         Triple(api.crmCustomer(session, id), api.crmOrders(session, id), api.crmMembers(session))
                     }
                     if(session.role=="FOUNDER") access=withContext(Dispatchers.IO){api.customerAccess(session,id)}
+                    customers=withContext(Dispatchers.IO){api.crmCustomers(session)}
                     customer = result.first
                     orders = result.second
                     members = result.third
@@ -146,18 +151,22 @@ internal fun CompanyBusinessScreen(
                     val result = withContext(Dispatchers.IO) {
                         Triple(api.crmService(session, id), api.crmCustomers(session), api.crmMembers(session))
                     }
+                    val current=result.first.service
+                    orders=if(current.status=="COMPLETED") withContext(Dispatchers.IO){api.crmOrders(session,current.customerId)} else emptyList()
                     service = result.first
                     customers = result.second
                     members = result.third
                 }
                 else -> {
                     val result = withContext(Dispatchers.IO) {
-                        Triple(api.crmCustomers(session), api.crmServices(session), api.crmMembers(session))
+                        Triple(api.crmCustomers(session), if(tab==1)api.crmServices(session) else emptyList(), api.crmMembers(session))
                     }
                     if(session.role=="FOUNDER" && tab==0) gaps=withContext(Dispatchers.IO){api.financeGaps(session)}
+                    if(tab==0) tiers=withContext(Dispatchers.IO){api.roster(session).associate{it.id to it.level}}
                     customers = result.first
                     services = result.second
                     members = result.third
+                    if(autoRegister){autoRegister=false;form(CrmAction.SERVICE)}
                 }
             }
         } catch (e: CancellationException) {
@@ -184,17 +193,19 @@ internal fun CompanyBusinessScreen(
 
     Column(Modifier.fillMaxSize().then(motion).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            IconButton(onClick=::back,enabled=!busy){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}
+            if(route!="list" || onExit!=null) IconButton(onClick=::back,enabled=!busy){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}
             Text(when {
                 route.startsWith("service/") -> "服务详情"
-                route.startsWith("customer/") || tab==0 -> "客户档案"
-                initialEmployeeId!=null -> "我的业务记录"
-                else -> "权益记录"
+                route.startsWith("customer/") -> "客户档案"
+                tab==0 -> "客户名册"
+                initialEmployeeId!=null -> "员工服务跟进"
+                else -> "客户服务"
             },modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
             if(route=="list" && tab==1) RegisterService(!loading && customers.any {it.canRegisterService}) {form(CrmAction.SERVICE)}
             if(route=="list" && tab==0 && session.role=="FOUNDER") TextButton(onClick={form(CrmAction.CUSTOMER)},enabled=!loading){Text("新建客户 ＋")}
             if(customer?.customer?.editable==true)TextButton(onClick={form(CrmAction.CUSTOMER)},enabled=!loading){Text("编辑档案")}
         }
+        if(action==null) actionError?.let { Text(it,color=MaterialTheme.colorScheme.error) }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Hint(it, true, onRetry = { revision++ }) }
         if (error != null && customer == null && service == null) return@Column
@@ -203,7 +214,7 @@ internal fun CompanyBusinessScreen(
             route == "list" && tab == 0 -> {
                 val term = search.trim()
                 val visible = customers.filter {
-                    (!onlyGaps || it.id in gaps) && (term.isEmpty() || listOf(it.name, it.companyName, it.phone).any { text -> text.contains(term, ignoreCase = true) })
+                    (!onlyGaps || it.id in gaps) && (term.isEmpty() || listOf(it.name, it.companyName, it.phone,it.id.toString()).any { text -> text.contains(term, ignoreCase = true) })
                 }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -217,23 +228,26 @@ internal fun CompanyBusinessScreen(
                     if (visible.isEmpty() && !loading) item {
                         EmptyCard(if (onlyGaps) "暂无待安排财务的客户" else if (term.isEmpty()) "暂无客户" else "未找到符合条件的客户", if(onlyGaps) "已有财务接手或款项已结清。" else "可新建个人或企业客户。")
                     }
-                    visible.groupBy {it.companyName.ifBlank {"待补全公司"}}.forEach {(company,people)->
-                        item(key="company/$company") {
-                            Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                                Box(Modifier.size(4.dp,16.dp).background(MaterialTheme.colorScheme.primary))
-                                Text(company,Modifier.weight(1f).padding(start=8.dp),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.secondary)
-                                Text(people.size.toString()+" 人",style=MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        items(people,key={it.id}) {row->
-                            Surface(onClick={open("customer",row.id)},color=MaterialTheme.colorScheme.surface,shadowElevation=1.dp) {
-                                Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
-                                    CustomerSeal(row,42)
-                                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    for(corp in listOf(true,false)) {
+                        val group=visible.filter{(it.kind=="COMPANY")==corp}
+                        if(group.isEmpty()) continue
+                        item { CrmHeading((if(corp)"公司客户" else "个人客户")+"  ·  "+group.size) }
+                        val rows=if(corp) companyTree(group) else group.map {it to 0}
+                        items(rows,key={it.first.id}) { (row,depth) ->
+                            val parent=customers.find{it.id==row.parentId}
+                            Surface(onClick={open("customer",row.id)},color=Color.Transparent) {
+                                Row(Modifier.fillMaxWidth().padding(start=(depth.coerceAtMost(3)*14).dp,top=9.dp,bottom=9.dp),
+                                    horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    if(depth>0) Text("└",color=MaterialTheme.colorScheme.secondary)
+                                    CustomerSeal(row,40)
+                                    Column(Modifier.weight(1f)) {
                                         Text(row.name,style=MaterialTheme.typography.titleMedium)
-                                        Text(listOf(row.jobTitle,row.gender,row.phone).filter(String::isNotBlank).joinToString(" · "),style=MaterialTheme.typography.bodySmall)
+                                        Text(if(corp) "下属公司 "+customers.count{it.parentId==row.id && it.kind=="COMPANY"}+
+                                            "　联系人 "+customers.count{it.parentId==row.id && it.kind=="PERSON"}
+                                        else listOf(parent?.name ?: row.companyName.ifBlank{"独立个人客户"},row.jobTitle).filter{it.isNotBlank()}.joinToString(" · "),
+                                            style=MaterialTheme.typography.bodySmall)
                                     }
-                                    Text("›",style=MaterialTheme.typography.titleLarge)
+                                    Text(tierName(tiers[row.id]?:1)+" ›",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -242,8 +256,8 @@ internal fun CompanyBusinessScreen(
             }
             route == "list" -> {
                 val visible = services.filter { row ->
-                        listOf(row.customerName,row.owner.name,crmServiceKinds[row.kind].orEmpty(),row.description).any {it.contains(search.trim(),true)} &&
-                        (!onlyHandover || row.handoverRequired) && (status.isEmpty() || row.status==status) &&
+                        listOf(row.customerName,row.owner.name,row.participants.joinToString { it.name },crmServiceKinds[row.kind].orEmpty(),row.description).any {it.contains(search.trim(),true)} &&
+                        (!onlyHandover || row.handoverRequired) && (status.isEmpty() || row.phase()==status) &&
                         (employeeId == null || row.owner.id == employeeId || row.participants.any { it.id == employeeId })
                 }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -271,7 +285,19 @@ internal fun CompanyBusinessScreen(
             }
             customer != null -> customer?.let { detail ->
                 val row = detail.customer
+                val corp=row.kind=="COMPANY"
+                val parent=customers.find{it.id==row.parentId}
+                val purchases=orders.filter{it.product!="ANNUAL_CARD"}
                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item {
+                        Text(row.name,style=MaterialTheme.typography.headlineSmall)
+                        TabRow(if(benefits)1 else 0) {
+                            Tab(!benefits,{benefits=false},text={Text(if(corp)"公司信息" else "个人信息")})
+                            Tab(benefits,{benefits=true},text={Text("订单与权益")})
+                        }
+                        ArchiveField("已购买年卡",if(row.annualPurchased)"是" else "否")
+                    }
+                    if(!benefits) {
                     item {
                         OutlinedCard(Modifier.fillMaxWidth(),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.16f)),
                             colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)) {
@@ -290,11 +316,18 @@ internal fun CompanyBusinessScreen(
                                 }
                                 row.grantEndsAt?.let {Text("授权至 "+crmTime(it),style=MaterialTheme.typography.labelSmall)}
                                 Text("基本资料",style=MaterialTheme.typography.titleMedium)
-                                ArchiveField("姓名",row.name)
-                                ArchiveField("性别",row.gender)
-                                ArchiveField("公司",row.companyName)
-                                ArchiveField("职务",row.jobTitle)
-                                ArchiveField("身份证号",row.idNumber)
+                                if(!corp) {
+                                    ArchiveField("性别",row.gender)
+                                    ArchiveField("职务",row.jobTitle)
+                                    ArchiveField("身份证号",row.idNumber)
+                                }
+                                if(parent!=null) ArchiveField(if(corp)"上级公司" else "所属公司",parent.name+" ›",Modifier.clickable{open("customer",parent.id)})
+                                else if(!corp) ArchiveField("所属公司",row.companyName.ifBlank{"独立个人客户"})
+                                val related=customers.filter { it.parentId==row.id || (corp && row.parentId!=null && it.parentId==row.parentId && it.kind=="COMPANY" && it.id!=row.id) }
+                                related.forEach { member ->
+                                    val relation=when {member.kind=="PERSON"->"任职联系人";member.parentId==row.id->"下属公司";else->"同级公司"}
+                                    ArchiveField(relation,member.name+" ›",Modifier.clickable{open("customer",member.id)})
+                                }
                                 HorizontalDivider()
                                 Text("联系方式",style=MaterialTheme.typography.titleMedium)
                                 if(row.kind=="COMPANY") ArchiveField("对接人",row.contactName)
@@ -313,21 +346,28 @@ internal fun CompanyBusinessScreen(
                             }
                         }
                     }
-                    item { CrmHeading("订单与权益") }
-                    if (orders.isEmpty()) item { Text("暂无可查看的订单") }
-                    items(orders, key = { "order/${it.id}" }) { order ->
-                        OrderCard(order, detail.services.filter {row->orders.none {it.uses.any {u->u.serviceId==row.id}}}, session.userId, onUse = {
-                            orderTarget = order; form(CrmAction.USE)
-                        }, onReverse = { use ->
-                            orderTarget = order; useTarget = use; form(CrmAction.REVERSE)
-                        }, onService = { open("service", it) })
+                    item { CrmHeading("返现记录") }
+                    val rebates=purchases.filter{(it.cashbackCents?:0L)>0}
+                    if(rebates.isEmpty())item { Text("暂无返现") }
+                    items(rebates) { order ->
+                        Row(Modifier.fillMaxWidth().padding(vertical=10.dp)) {
+                            Text("订单 "+order.number,Modifier.weight(1f))
+                            Text(yuan(order.cashbackCents),color=MaterialTheme.colorScheme.secondary)
+                        }
                     }
-                    item {Row(Modifier.fillMaxWidth().inkReadingSurface(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-                        CrmHeading("服务记录")
-                        if(row.canRegisterService) RegisterService(!loading){form(CrmAction.SERVICE)}
-                    }}
-                    if (detail.services.isEmpty()) item { Text("暂无可查看的服务") }
-                    items(detail.services, key = { "customerService/${it.id}" }) { item -> ServiceListItem(item) { open("service", item.id) } }
+                    } else {
+                        if(purchases.isEmpty())item {Text("暂无可查看的订单")}
+                        items(purchases,key={it.id}) { order ->
+                            OrderCard(order){use->orderTarget=order;useTarget=use;form(CrmAction.REVERSE)}
+                            if(order.entitlementStatus=="待确认类型" && api.canAssignTier) {
+                                Row {
+                                    listOf("JOY" to "悦享会员","PREMIUM" to "尊享会员").forEach { (code,title) ->
+                                        TextButton(enabled=!busy,onClick={save({api.assignPlan(session,order.id,code)})}) {Text(title)}
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             service != null -> service?.let { detail ->
@@ -338,17 +378,22 @@ internal fun CompanyBusinessScreen(
                             Column(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=8.dp)) {
                                 Row(verticalAlignment=Alignment.CenterVertically) {
                                     Text(crmServiceKinds[row.kind] ?: row.kind,Modifier.weight(1f).padding(vertical=12.dp),style=MaterialTheme.typography.titleLarge)
-                                    Text(serviceStatuses[row.status].orEmpty(),color=MaterialTheme.colorScheme.primary)
+                                    Text(serviceStatuses[row.phase()].orEmpty(),color=MaterialTheme.colorScheme.primary)
                                 }
                                 ServiceField("客户",row.customerName+" ›"){open("customer",row.customerId)}
                                 ServiceField("计划时间",crmTime(row.scheduledAt),if(row.editable && row.status=="PENDING")"修改安排" else null){form(CrmAction.SERVICE)}
                                 ServiceField("负责人",row.owner.name,if(row.canTransfer)"转交" else null){form(CrmAction.TRANSFER)}
-                                ServiceField("参与人",row.participants.joinToString("、"){it.name}.ifEmpty {"无"})
+                                ServiceField("参加条件",accessText(row))
+                                if(!row.guests.isNullOrEmpty()) ServiceField("参加员工",row.guests.joinToString("、"){it.name})
+                                ServiceField("接待人员",row.participants.joinToString("、"){it.name}.ifEmpty {"无"})
                                 row.actualAt?.let { ServiceField("实际时间",crmTime(it)) }
                                 ServiceField("收款",paymentStatuses[row.paymentStatus].orEmpty())
                                 ServiceField("备注",row.description.ifBlank {"无"})
                             }
                         }
+                    }
+                    if(row.status=="PENDING" && !row.confirmed && (row.editable || session.role=="FOUNDER"))item {
+                        TextButton(enabled=!busy,onClick={save({api.confirmArrangement(session,row.id)})}) {Text("确认接待安排")}
                     }
                     if(row.editable && row.status=="PENDING")item {
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
@@ -357,26 +402,36 @@ internal fun CompanyBusinessScreen(
                                 colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.secondary)){Text("✓  完成服务")}
                         }
                     }
+                    if(row.status=="COMPLETED") item {
+                        val consumed=orders.firstOrNull { o->o.uses.any{it.serviceId==row.id} }
+                        if(consumed!=null) {
+                            val use=consumed.uses.first{it.serviceId==row.id}
+                            Text(if(use.reversedAt==null)"权益已核销" else "核销已撤销")
+                            if(consumed.mayReverse && use.reversedAt==null) TextButton(onClick={
+                                orderTarget=consumed;useTarget=use;form(CrmAction.REVERSE)
+                            }) {Text("撤销核销")}
+                        } else if(orders.any{it.matches(row,session.userId)}) {
+                            TextButton(onClick={form(CrmAction.USE)}) {Text("核销本次权益")}
+                        }
+                    }
                     if (row.canCorrect) item { ControlTextButton(onClick = { form(CrmAction.CORRECT) }) { Text("更正完成记录") } }
                     item {
-                        Row(Modifier.fillMaxWidth().inkReadingSurface(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-                            CrmHeading("跟进任务")
-                            if(row.editable)ControlTextButton(onClick={form(CrmAction.LINK)}){Text("＋ 关联已有任务")}
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text("服务过程　"+detail.history.count{it.eventType=="NOTE"}+" 条上传",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                            if(row.status!="CANCELLED" && (row.owner.id==session.userId || row.participants.any{it.id==session.userId}))
+                                Button(onClick={form(CrmAction.NOTE)}) { Text("＋ 上传服务内容") }
                         }
-                        if (detail.tasks.isEmpty()) Text("暂无关联任务")
                     }
-                    items(detail.tasks, key = { "task/${it.id}" }) { task ->
-                        CrmListItem(task.title, "打开任务") { model.openTask(task.id) }
-                    }
-                    item {
-                        CrmHeading("记录与跟进")
-                        if (row.editable) ControlTextButton(onClick = { form(CrmAction.NOTE) }) { Text("写跟进备注") }
-                    }
-                    items(detail.history, key = { "event/${it.id}" }) { event ->
-                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
-                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                Text("${event.actor} · ${crmTime(event.recordedAt)}", style = MaterialTheme.typography.labelMedium)
-                                Text(event.detail)
+                    items(detail.history.filter{it.eventType!="TASK_LINKED"},key={it.id}) { event ->
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                            Box(Modifier.width(20.dp).fillMaxHeight(),contentAlignment=Alignment.TopCenter) {
+                                VerticalDivider()
+                                Box(Modifier.padding(top=5.dp).size(10.dp).background(if(event.eventType=="NOTE")MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,CircleShape))
+                            }
+                            Column(Modifier.weight(1f).padding(start=8.dp,bottom=18.dp)) {
+                                Row { Text(event.actor,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                                    Text(crmTime(event.recordedAt),style=MaterialTheme.typography.labelMedium) }
+                                Text(event.detail,Modifier.padding(top=6.dp))
                             }
                         }
                     }
@@ -390,10 +445,10 @@ internal fun CompanyBusinessScreen(
         CrmAction.GRANT -> customer?.let {detail-> access?.let {permission-> CrmGrantForm(members.filter{it.id!=session.userId},permission,busy,actionError,dismiss) {user,visible,fullContact,fields,start,end->
             save({api.grantCrmCustomer(session,detail.customer.id,user,visible,fullContact,fields,start,end)}) }
         }}
-        CrmAction.CUSTOMER -> CrmCustomerForm(customer?.customer, busy, actionError, dismiss) { input ->
+        CrmAction.CUSTOMER -> CrmCustomerForm(customer?.customer, customers,busy, actionError, dismiss) { input ->
             save({ api.saveCrmCustomer(session, customer?.customer?.id, input) }) { open("customer", it.id) }
         }
-        CrmAction.SERVICE -> CrmServiceForm(row, customer?.customer, customers, members, busy, actionError, dismiss, state, model) { input ->
+        CrmAction.SERVICE -> CrmServiceForm(row, customer?.customer, customers, members, busy, actionError, dismiss, state, model, initialKind) { input ->
             save({ api.saveCrmService(session, row?.id, input) }) { open("service", it.service.id) }
         }
         CrmAction.COMPLETE -> if (row != null) CrmCompleteForm(busy, actionError, dismiss) { date ->
@@ -409,24 +464,17 @@ internal fun CompanyBusinessScreen(
                 else onExit?.invoke()
             }
         }
-        CrmAction.NOTE -> if (row != null) CrmTextForm("跟进备注", "内容", 2000, busy, actionError, dismiss) {
+        CrmAction.NOTE -> if (row != null) CrmTextForm("上传服务内容", "本次服务内容", 2000, busy, actionError, dismiss, row.customerName+" · "+crmServiceKinds[row.kind]+"\n上传人　"+(session.displayName ?: session.username)+"\n服务时间　提交成功时自动记录") {
             save({ api.crmFollowUp(session, row.id, it) })
-        }
-        CrmAction.LINK -> if (row != null) CrmChoiceForm("关联已有任务", "任务",
-            state.tasks.filter { taskIsApproved(it) && !it.deleted && service?.tasks?.none { link -> link.id == it.id } == true }.map { it.id to it.title },
-            null, busy, actionError, dismiss) { id, _ ->
-            save({ api.crmLinkTask(session, row.id, id) })
         }
         CrmAction.CORRECT -> if (row != null) CrmCorrectionForm(row, customers, members, busy, actionError, dismiss) { cid, owner, date, description, reason ->
             save({ api.crmCorrect(session, row.id, cid, owner, date, description, reason) })
         }
-        CrmAction.USE -> orderTarget?.let { order ->
-            val choices = customer?.services.orEmpty().filter {
-                order.matches(it,session.userId) &&
-                    orders.none { entry -> entry.uses.any { use -> use.serviceId == it.id } }
-            }
-            CrmChoiceForm("确认核销", "已完成的服务", choices.map { it.id to "${crmTime(it.actualAt)} · ${it.description.take(28)}" },
-                null, busy, actionError, dismiss) { id, _ -> save({ api.crmUseCard(session, order.id, id) }) }
+        CrmAction.USE -> if(row!=null) {
+            val choices=orders.filter{it.matches(row,session.userId)}
+            CrmChoiceForm("核销本次权益","选择权益",choices.mapIndexed { index,o ->
+                o.id to if(o.product=="ANNUAL_CARD") "年卡权益 "+(index+1) else o.plan.orEmpty()+" · "+o.number
+            },null,busy,actionError,dismiss) {id,_->save({api.crmUseCard(session,id,row.id)})}
         }
         CrmAction.REVERSE -> orderTarget?.let { order -> useTarget?.let { use ->
             CrmTextForm("撤销该次核销", "撤销原因", 500, busy, actionError, dismiss) {
@@ -435,6 +483,23 @@ internal fun CompanyBusinessScreen(
         } }
         null -> Unit
     }
+}
+
+private fun yuan(cents:Long?)="¥ "+java.math.BigDecimal.valueOf(cents?:0,2).toPlainString()
+
+internal fun companyTree(rows:List<CrmCustomer>):List<Pair<CrmCustomer,Int>> {
+    val children=rows.groupBy{it.parentId}
+    val ids=rows.map{it.id}.toSet()
+    val seen=mutableSetOf<Long>()
+    val result=mutableListOf<Pair<CrmCustomer,Int>>()
+    fun visit(row:CrmCustomer,depth:Int) {
+        if(!seen.add(row.id))return
+        result.add(row to depth)
+        children[row.id].orEmpty().forEach{visit(it,depth+1)}
+    }
+    rows.filter{it.parentId !in ids}.forEach{visit(it,0)}
+    rows.forEach{visit(it,0)}
+    return result
 }
 
 private fun customerKind(kind: String) = if (kind == "COMPANY") "企业客户" else "个人客户"
@@ -478,10 +543,11 @@ private fun ServiceListItem(service: CrmService,showDate:Boolean=true,open: () -
             Column(Modifier.weight(1f).padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Text((crmServiceKinds[service.kind] ?: service.kind)+" · "+service.customerName,style=MaterialTheme.typography.titleSmall)
                 if(showDate)Text(time.take(10),style=MaterialTheme.typography.bodySmall)
-                Text("负责人　"+service.owner.name,style=MaterialTheme.typography.bodySmall)
+                Text("服务员工　"+(listOf(service.owner)+service.participants).distinctBy{it.id}.joinToString("、"){it.name},style=MaterialTheme.typography.bodySmall)
+                service.latestNote?.let {Text(it,style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)}
                 service.actualAt?.let {Text("实际 "+crmTime(it),style=MaterialTheme.typography.bodySmall)}
             }
-            Text(serviceStatuses[service.status].orEmpty()+" ›",Modifier.padding(end=10.dp),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)
+            Text(serviceStatuses[service.phase()].orEmpty()+" ›",Modifier.padding(end=10.dp),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)
         }
     }
 }
@@ -501,23 +567,21 @@ private fun ServiceListItem(service: CrmService,showDate:Boolean=true,open: () -
 }
 
 @Composable
-private fun OrderCard(order: CrmOrder, services: List<CrmService>, userId: Long,
-                      onUse: () -> Unit, onReverse: (CrmCardUse) -> Unit, onService: (Long) -> Unit) {
+private fun OrderCard(order: CrmOrder, onReverse: (CrmCardUse) -> Unit) {
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Text("${order.plan ?: products[order.product]} · ${order.entitlementStatus ?: paymentStatuses[order.status]}", style = MaterialTheme.typography.titleSmall)
             Text("${order.source} · ${order.number}")
+            order.description?.takeIf{it.isNotBlank()}?.let {Text(it)}
+            order.orderedAt?.let {Text("下单日期　"+it.take(10))}
+            order.paidCents?.let {Text("实付　"+yuan(it))}
+            order.cashbackCents?.takeIf{it>0}?.let {Text("合作返现　"+yuan(it),color=MaterialTheme.colorScheme.secondary)}
             order.expiresOn?.let { Text("有效期：${order.startsOn} 至 $it（不含当日）") }
             order.benefit?.let {Text(it)}
             order.remaining?.let { Text("剩余 $it / ${order.quota ?: 6} 次") }
-            val visit = services.any {
-                order.matches(it,userId) && order.uses.none { use -> use.serviceId == it.id }
-            }
-            if (order.usable && visit) ControlTextButton(onClick = onUse) { Text(if(order.product=="ANNUAL_CARD")"登记到场" else "使用会员权益") }
             order.uses.forEach { use ->
                 HorizontalDivider()
                 Text(if (use.reversedAt == null) "已核销 · ${crmTime(use.usedAt)}" else "已撤销 · ${use.reverseReason}")
-                ControlTextButton(onClick = { onService(use.serviceId) }) { Text("查看服务记录") }
                 if (order.mayReverse && use.reversedAt == null) ControlTextButton(onClick = { onReverse(use) }) { Text("撤销核销") }
             }
         }

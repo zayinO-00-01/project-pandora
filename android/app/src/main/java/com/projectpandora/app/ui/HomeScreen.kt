@@ -95,7 +95,6 @@ import com.projectpandora.app.data.*
                     }
                 }
             }}
-            if(state.developmentPreview)item {BusinessHomeReminders()}
             item {DailyTodos(state)}
         }
     }

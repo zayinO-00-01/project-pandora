@@ -63,12 +63,18 @@ class ApiClient(address: String) {
     private inline fun <reified T> crmList(session: Session, path: String): List<T> =
         request("/crm$path", "GET", null, session, object : TypeToken<List<T>>() {}.type)
     private var customerProfileVerified=false
+    internal var canAssignTier=false
+        private set
     private fun requireCustomerProfileServer(session: Session) {
         if(customerProfileVerified)return
         val capabilities=request<com.google.gson.JsonObject>("/crm/capabilities","GET",null,session,com.google.gson.JsonObject::class.java)
         if((capabilities.get("customerProfileVersion")?.asInt ?: 0)<1)throw ApiException(409,"当前服务器尚未升级完整客户资料接口，请部署配套后端后重试；本次未保存资料。")
+        canAssignTier=session.role=="FOUNDER" || capabilities.getAsJsonArray("permissions")?.any{it.asString=="SHOP_IMPORT"}==true
         customerProfileVerified=true
     }
+    internal fun roster(session:Session):List<RosterEntry> = crmList(session,"/roster")
+    internal fun admission(session:Session,id:Long,kind:String,day:String,level:Int,card:String):Admission =
+        request("/crm/customers/$id/admission?kind=$kind&day=$day&showLevel=$level&cardType=$card","GET",null,session,Admission::class.java)
     internal fun crmMembers(session: Session): List<CrmMember> = crmList(session, "/members")
     internal fun crmDashboard(session:Session):CrmDashboard = request("/crm/dashboard","GET",null,session,CrmDashboard::class.java)
     internal fun confirmArrangement(session:Session,id:Long) = requestVoid("/crm/services/$id/confirm","POST",session)
@@ -100,8 +106,6 @@ class ApiClient(address: String) {
         request("/crm/services/$id/transfer", "POST", mapOf("ownerId" to ownerId, "reason" to reason), session, ActionResult::class.java)
     internal fun crmFollowUp(session: Session, id: Long, text: String): CrmServiceDetail =
         request("/crm/services/$id/notes", "POST", mapOf("text" to text), session, CrmServiceDetail::class.java)
-    internal fun crmLinkTask(session: Session, id: Long, taskId: Long): CrmServiceDetail =
-        request("/crm/services/$id/tasks", "POST", mapOf("taskId" to taskId), session, CrmServiceDetail::class.java)
     internal fun crmCorrect(session: Session, id: Long, customerId: Long, ownerId: Long, actualAt: String, description: String, reason: String): ActionResult =
         request("/crm/services/$id/corrections", "POST",
             mapOf("customerId" to customerId, "ownerId" to ownerId, "actualAt" to actualAt, "description" to description, "reason" to reason),

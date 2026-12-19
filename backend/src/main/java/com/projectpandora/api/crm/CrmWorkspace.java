@@ -4,7 +4,6 @@ import static com.projectpandora.api.crm.CrmStore.*;
 import com.projectpandora.api.crm.CrmAccess.Member;
 import com.projectpandora.api.crm.CrmAccess.Scope;
 import com.projectpandora.api.notification.NotificationService;
-import com.projectpandora.api.task.TaskService;
 import com.projectpandora.api.user.Role;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -18,43 +17,46 @@ class CrmWorkspace {
     static final Set<String> SERVICE_KINDS = Set.of("VISIT", "BANQUET", "SALON", "SHOW", "OTHER");
     private final CrmStore db;
     private final CrmAccess access;
-    private final TaskService tasks;
     private final NotificationService notifications;
     private final CrmCustomerProfiles profiles;
 
-    CrmWorkspace(CrmStore db, CrmAccess access, TaskService tasks, NotificationService notifications, CrmCustomerProfiles profiles) {
+    CrmWorkspace(CrmStore db, CrmAccess access, NotificationService notifications, CrmCustomerProfiles profiles) {
         this.db = db;
         this.access = access;
-        this.tasks = tasks;
         this.notifications = notifications;
         this.profiles = profiles;
     }
 
     record CustomerInput(String kind, String name, String contactName, String phone, String companyName, String gender,
-                         String jobTitle, String idNumber, String email, String cooperation) {
+                         String jobTitle, String idNumber, String email, String cooperation, Long parentId, Boolean annualPurchased) {
         CustomerInput(String kind, String name, String contactName, String phone) {
-            this(kind, name, contactName, phone, null, null, null, null, null, null);
+            this(kind, name, contactName, phone, null, null, null, null, null, null, null, null);
         }
     }
     record Customer(long id, String kind, String name, String contactName, String phone, long createdBy,
                     LocalDateTime createdAt, String companyName, String gender, String jobTitle,
-                    String idNumber, String email, String cooperation) {}
+                    String idNumber, String email, String cooperation, Long parentId, boolean annualPurchased) {}
     record CustomerView(long id, String kind, String name, String contactName, String phone,
                         boolean editable, boolean canRegisterService, LocalDateTime createdAt, String companyName,
                         String gender, String jobTitle, String idNumber, String email, String cooperation,
-                        Set<String> allowedFields, LocalDateTime grantEndsAt, Long grantRemainingMillis) {}
-    record ServiceInput(Long customerId, String kind, LocalDateTime scheduledAt, String description, Set<Long> participantIds) {}
+                        Set<String> allowedFields, LocalDateTime grantEndsAt, Long grantRemainingMillis, Long parentId, boolean annualPurchased) {}
+    record ServiceInput(Long customerId, String kind, LocalDateTime scheduledAt, String description, Set<Long> participantIds,
+                        Set<Long> guestIds, Integer showLevel, String cardType) {
+        ServiceInput(Long customer, String kind, LocalDateTime at, String description, Set<Long> people) {
+            this(customer, kind, at, description, people, null, null, null);
+        }
+    }
     record ServiceRow(long id, long customerId, long ownerId, String kind, String status, LocalDateTime scheduledAt,
                       LocalDateTime actualAt, String description, long receivableCents, LocalDateTime createdAt,
-                      boolean handoverRequired) {}
+                      boolean handoverRequired, Integer showLevel, String cardType) {}
+    record LastNote(long serviceId,String detail) {}
     record Participant(long serviceId, long userId) {}
     record CustomerGrant(long customerId, boolean fullContact) {}
     record ServiceView(long id, long customerId, String customerName, Member owner, String kind, String status,
                        LocalDateTime scheduledAt, LocalDateTime actualAt, String description, List<Member> participants,
-                       String paymentStatus, boolean editable, boolean canTransfer, boolean canCorrect, boolean handoverRequired) {}
+                       String paymentStatus, boolean editable, boolean canTransfer, boolean canCorrect, boolean handoverRequired, Integer showLevel, String cardType, List<Member> guests, boolean confirmed, String latestNote) {}
     record Event(long id, Long customerId, long actorId, String eventType, String detail, LocalDateTime recordedAt) {}
     record EventView(long id, String actor, String eventType, String detail, LocalDateTime recordedAt) {}
-    record ServiceTask(long taskId, Long customerId) {}
     record TaskLink(long id, String title) {}
     record ServiceDetail(ServiceView service, List<EventView> history, List<TaskLink> tasks, List<Member> transferCandidates) {}
     record CustomerDetail(CustomerView customer, List<ServiceView> services) {}
@@ -67,7 +69,7 @@ class CrmWorkspace {
     private record Visibility(List<ServiceRow> services, Map<Long, Set<Long>> participants,
                               Map<Long, List<ServiceRow>> servicesByCustomer,
                               Map<Long, Boolean> customerGrants, Map<Long, Long> balances,
-                              Map<Long, CrmCustomerProfiles.Grant> profileGrants) {}
+                              Map<Long, CrmCustomerProfiles.Grant> profileGrants, Map<Long,List<Member>> guests, Set<Long> confirmed, Map<Long,String> notes) {}
 
     private Visibility visibility(Scope scope) {
         var services = db.rows(ServiceRow.class, "SELECT * FROM crm_services ORDER BY scheduled_at DESC,id DESC");
@@ -85,7 +87,18 @@ class CrmWorkspace {
             SELECT service_id,SUM(CASE WHEN direction='RECEIPT' THEN amount_cents ELSE -amount_cents END) AS net
             FROM crm_cash WHERE service_id IS NOT NULL GROUP BY service_id
             """)) balances.put(p.serviceId(), p.net());
-        return new Visibility(services, participants, grouped, grants, balances, profiles.active(scope));
+        var guests = new HashMap<Long,List<Member>>();
+        for (var p : db.rows(Participant.class, "SELECT service_id,user_id FROM crm_service_guests ORDER BY user_id"))
+            guests.computeIfAbsent(p.serviceId(), k -> new ArrayList<>()).add(new Member(p.userId(),scope.name(p.userId())));
+        var confirmed=Set.copyOf(db.values(Long.class,"SELECT service_id FROM crm_service_confirmations"));
+        Map<Long,String> notes=new HashMap<>();
+        for(var entry:db.rows(LastNote.class,"""
+            SELECT e.service_id,e.detail FROM crm_service_events e
+            JOIN crm_services s ON e.service_id=s.id AND e.customer_id=s.customer_id
+            WHERE e.event_type='NOTE' AND e.id=(SELECT MAX(n.id) FROM crm_service_events n
+            WHERE n.service_id=s.id AND n.customer_id=s.customer_id AND n.event_type='NOTE')
+            """)) notes.put(entry.serviceId(),entry.detail());
+        return new Visibility(services, participants, grouped, grants, balances, profiles.active(scope), guests,confirmed,notes);
     }
 
     private boolean visible(Scope scope, Visibility all, ServiceRow service) {
@@ -122,7 +135,7 @@ class CrmWorkspace {
         return new CustomerView(row.id(), row.kind(), row.name(), contact, phone, editable, canRegisterService, row.createdAt(),
             visibleField(fields, "companyName", row.companyName()), row.gender(),
             visibleField(fields, "jobTitle", row.jobTitle()), visibleField(fields, "idNumber", row.idNumber()),
-            visibleField(fields, "email", row.email()), visibleField(fields, "cooperation", row.cooperation()), Set.copyOf(allowed), grantEndsAt, remaining);
+            visibleField(fields, "email", row.email()), visibleField(fields, "cooperation", row.cooperation()), Set.copyOf(allowed), grantEndsAt, remaining, fields.contains("companyName") ? row.parentId() : null, row.annualPurchased());
     }
 
     private static String visibleField(Set<String> fields, String key, String value) {
@@ -172,7 +185,7 @@ class CrmWorkspace {
         return new CustomerInput(input.kind(), name, contact, phone, profileField(input.companyName(), 120, "公司"),
             profileField(input.gender(), 16, "性别"), profileField(input.jobTitle(), 120, "职务"),
             profileField(input.idNumber(), 32, "身份证号"), profileField(input.email(), 254, "邮箱"),
-            profileField(input.cooperation(), 32, "合作状态"));
+            profileField(input.cooperation(), 32, "合作状态"),input.parentId(),input.annualPurchased());
     }
     private static String profileField(String value, int max, String label) {
         return value == null ? null : optional(value, max, label);
@@ -225,6 +238,21 @@ class CrmWorkspace {
                 job_title=COALESCE(?,job_title),id_number=COALESCE(?,id_number),email=COALESCE(?,email),
                 cooperation=COALESCE(?,cooperation) WHERE id=?
             """, clean.companyName(), clean.gender(), clean.jobTitle(), clean.idNumber(), clean.email(), clean.cooperation(), id);
+        if (clean.parentId()!=null) {
+            Long parent=clean.parentId()==0 ? null : clean.parentId();
+            Set<Long> path=new HashSet<>();
+            path.add(id);
+            for (Long current=parent;current!=null;) {
+                if (!path.add(current)) throw bad("公司不能循环隶属");
+                var company=customer(current);
+                if (!company.kind().equals("COMPANY")) throw bad("请选择公司档案");
+                current=company.parentId();
+            }
+            db.write("UPDATE crm_customers SET parent_id=? WHERE id=?",parent,id);
+        }
+        if (!clean.kind().equals("COMPANY") && db.number("SELECT COUNT(*) FROM crm_customers WHERE parent_id=?",id)>0)
+            throw conflict("请先解除下属档案");
+        if(clean.annualPurchased()!=null) db.write("UPDATE crm_customers SET annual_purchased=? WHERE id=?",clean.annualPurchased(),id);
         return view(scope, visibility(scope), customer(id));
     }
 
@@ -263,6 +291,7 @@ class CrmWorkspace {
         if (!"PENDING".equals(row.status())) throw conflict("只能确认待服务的安排");
         if (db.number("SELECT COUNT(*) FROM crm_service_confirmations WHERE service_id=?",id)==0) {
             db.write("INSERT INTO crm_service_confirmations(service_id,actor_id,confirmed_at) VALUES (?,?,?)",id,scope.id(),now());
+            event(id,row.customerId(),scope,"CONFIRMED","已确认接待安排");
             db.audit(scope.id(),"CONFIRM_SERVICE","service="+id);
         }
     }
@@ -378,7 +407,8 @@ class CrmWorkspace {
             new Member(row.ownerId(), scope.name(row.ownerId())), row.kind(), row.status(), row.scheduledAt(), row.actualAt(),
             row.description(), people, paymentStatus(row.receivableCents(), all.balances().getOrDefault(row.id(), 0L)),
             row.ownerId() == scope.id(), canTransfer(scope, row), "COMPLETED".equals(row.status()) && scope.may(CrmAccess.SERVICE),
-            scope.founder() && row.status().equals("PENDING") && row.handoverRequired());
+            scope.founder() && row.status().equals("PENDING") && row.handoverRequired(), row.showLevel(), row.cardType(), all.guests().getOrDefault(row.id(),List.of()), all.confirmed().contains(row.id()),
+            scope.founder() || all.customerGrants().containsKey(row.customerId()) ? all.notes().get(row.id()) : null);
     }
     @Transactional(readOnly = true)
     public List<ServiceView> services(String status, Long employee) {
@@ -398,12 +428,10 @@ class CrmWorkspace {
         var row = visibleService(scope, all, id);
         var events = db.rows(Event.class, "SELECT * FROM crm_service_events WHERE service_id=? ORDER BY id DESC", id).stream()
             .filter(e -> scope.founder() || (e.customerId() != null && all.customerGrants().containsKey(e.customerId())))
+            .filter(e -> !"TASK_LINKED".equals(e.eventType()))
             .map(e -> new EventView(e.id(), scope.name(e.actorId()), e.eventType(), e.detail(), e.recordedAt())).toList();
-        var links = db.rows(ServiceTask.class, "SELECT task_id,customer_id FROM crm_service_tasks WHERE service_id=? ORDER BY task_id", id).stream()
-            .filter(link -> scope.founder() || (link.customerId() != null && all.customerGrants().containsKey(link.customerId())))
-            .flatMap(link -> tasks.readableDetail(link.taskId()).stream()).map(t -> new TaskLink(t.id(), t.title())).toList();
         var candidates = canTransfer(scope, row) ? transferCandidates(scope, row) : List.<Member>of();
-        return new ServiceDetail(view(scope, all, row, customer(row.customerId())), events, links, candidates);
+        return new ServiceDetail(view(scope, all, row, customer(row.customerId())), events, List.of(), candidates);
     }
     private List<Member> transferCandidates(Scope scope, ServiceRow row) {
         var viewers = Set.copyOf(db.values(Long.class, "SELECT user_id FROM crm_customer_visibility WHERE customer_id=?", row.customerId()));
@@ -488,6 +516,20 @@ class CrmWorkspace {
             db.write("DELETE FROM crm_service_members WHERE service_id=?", id);
             event(id, input.customerId(), scope, "UPDATED", "修改服务安排");
         }
+        var guests = input.guestIds();
+        if (guests == null) guests = all.guests().getOrDefault(id,List.of()).stream().map(Member::id).collect(java.util.stream.Collectors.toSet());
+        if (!guests.isEmpty() && !"OTHER".equals(input.kind())) throw bad("只有普通活动可邀请员工");
+        for (Long guest : guests) {
+            if (guest == null || people.contains(guest) || guest == scope.id()) throw bad("接待人员和负责人不可同时作为参加对象");
+            scope.active(guest);
+        }
+        boolean show = "SHOW".equals(input.kind());
+        Integer level = show ? Objects.requireNonNullElse(input.showLevel(), previous!=null && previous.showLevel()!=null ? previous.showLevel() : 2) : null;
+        String card = show ? Objects.requireNonNullElse(input.cardType(), previous!=null && previous.cardType()!=null ? previous.cardType() : "THEATRE") : null;
+        if (show && (level<1 || level>3 || !Set.of("THEATRE","MUSIC").contains(card))) throw bad("请选择演出等级和年卡类型");
+        db.write("UPDATE crm_services SET show_level=?,card_type=? WHERE id=?",level,card,id);
+        db.write("DELETE FROM crm_service_guests WHERE service_id=?",id);
+        for (long guest : guests) db.write("INSERT INTO crm_service_guests(service_id,user_id) VALUES (?,?)",id,guest);
         saveParticipants(id, people);
         if (scope.founder()) {
             var time = date.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
@@ -518,6 +560,8 @@ class CrmWorkspace {
         var row = visibleService(scope, visibility(scope), id);
         if (!canTransfer(scope, row)) throw conflict("该服务不能转交");
         if (input.ownerId() == null || input.ownerId() == row.ownerId()) throw bad("请选择新的负责人");
+        if (db.number("SELECT COUNT(*) FROM crm_service_guests WHERE service_id=? AND user_id=?",id,input.ownerId())>0)
+            throw bad("参加活动的员工不能同时负责接待");
         var recipient = scope.active(input.ownerId());
         if (recipient.getRole() != Role.FOUNDER && !canSeeCustomer(recipient.getId(), row.customerId()))
             throw bad("请先由创始人给新负责人开通此客户的访问权限");
@@ -532,20 +576,11 @@ class CrmWorkspace {
     public ServiceDetail addNote(long id, String note) {
         db.lock();
         var scope = access.business();
-        var row = owned(scope, id);
+        var all=visibility(scope);
+        var row=visibleService(scope,all,id);
+        if(row.ownerId()!=scope.id() && !all.participants().getOrDefault(id,Set.of()).contains(scope.id())) throw denied();
+        if("CANCELLED".equals(row.status())) throw conflict("已取消的服务不可上传");
         event(id, row.customerId(), scope, "NOTE", required(note, 2000, "跟进备注"));
-        return serviceDetail(scope, id);
-    }
-    @Transactional
-    public ServiceDetail linkTask(long id, long taskId) {
-        db.lock();
-        var scope = access.business();
-        var row = owned(scope, id);
-        if (tasks.readableDetail(taskId).isEmpty()) throw missing();
-        if (db.number("SELECT COUNT(*) FROM crm_service_tasks WHERE service_id=? AND task_id=?", id, taskId) == 0) {
-            db.write("INSERT INTO crm_service_tasks (service_id,task_id,customer_id) VALUES (?,?,?)", id, taskId, row.customerId());
-            event(id, row.customerId(), scope, "TASK_LINKED", "关联了跟进任务");
-        }
         return serviceDetail(scope, id);
     }
     @Transactional

@@ -31,6 +31,7 @@ class CrmAcceptanceTests {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final String HEADER = "source,memberNumber,orderNumber,product,status,amount,refundAmount,paidOn,refundedOn,name,phone,ownerId\n";
     private static final String MALL_HEADER = HEADER.stripTrailing() + ",orderAmount,productDescription,orderedAt,membershipExpiresOn\n";
+    @org.springframework.boot.test.mock.mockito.MockBean com.projectpandora.api.crm.ContractSms sms;
     @Autowired MockMvc mvc;
     @Autowired UserRepository users;
     @Autowired JwtService jwt;
@@ -93,8 +94,47 @@ class CrmAcceptanceTests {
     private void allow(UserEntity founder, long customer, UserEntity... viewers) throws Exception {
         for (var viewer : viewers) crm(founder, "PUT", "/customers/" + customer + "/viewers/" + viewer.getId(), null, 204);
     }
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private void giveMembership(long id,long owner,String plan) {
+        jdbc.update("INSERT INTO crm_shop_members VALUES ('test-tier',?,?)",String.valueOf(id),id);
+        jdbc.update("""
+            INSERT INTO crm_orders(source_code,member_number,external_number,customer_id,owner_id,product,total_cents,paid_on,refunded_cents,membership_plan)
+            VALUES ('test-tier',?,?,?,?,'MEMBERSHIP',100,?,0,?)
+            """,String.valueOf(id),String.valueOf(id),id,owner,LocalDate.now(ZONE).minusDays(3),plan);
+    }
+    @Test void checkLevelAndSeparateEmployeesFromHosts() throws Exception {
+        var founder=user("tier-founder",Role.FOUNDER,null);
+        var guest=user("tier-guest",Role.STAFF,founder);
+        long id=crm(founder,"POST","/customers",company("普通客户","19900000411"),201).path("id").asLong();
+        crm(founder,"POST","/services",service(id,"VISIT"),400);
+        var input=new HashMap<>(service(id,"OTHER"));
+        input.put("guestIds",List.of(guest.getId()));
+        var record=crm(founder,"POST","/services",input,201).path("service");
+        assertThat(record.path("guests").get(0).path("id").asLong()).isEqualTo(guest.getId());
+        crm(guest,"GET","/services/"+record.path("id").asLong(),null,404);
+        giveMembership(id,founder.getId(),"JOY");
+        input.put("kind","VISIT");
+        crm(founder,"POST","/services",input,400);
+        crm(founder,"POST","/services",service(id,"VISIT"),201);
+        crm(founder,"POST","/services",service(id,"BANQUET"),400);
+        crm(founder,"POST","/services",service(id,"SHOW"),400);
+    }
+    @Test void hierarchyAndOfflineAnnualCard() throws Exception {
+        var founder=user("org-founder",Role.FOUNDER,null);
+        long parent=companyFor(founder,"上级公司","18911112000");
+        var child=new HashMap<>(company("下级公司","18911112001"));
+        child.put("parentId",parent);
+        child.put("annualPurchased",true);
+        var saved=crm(founder,"POST","/customers",child,201);
+        assertThat(saved.path("parentId").asLong()).isEqualTo(parent);
+        assertThat(saved.path("annualPurchased").asBoolean()).isTrue();
+        var loop=new HashMap<>(company("上级公司","18911112000"));
+        loop.put("parentId",saved.path("id").asLong());
+        crm(founder,"PUT","/customers/"+parent,loop,400);
+    }
     private long companyFor(UserEntity founder, String name, String phone, UserEntity... viewers) throws Exception {
         long id = crm(founder, "POST", "/customers", company(name, phone), 201).path("id").asLong();
+        giveMembership(id,founder.getId(),"PREMIUM");
         allow(founder, id, viewers);
         return id;
     }
@@ -105,7 +145,7 @@ class CrmAcceptanceTests {
     }
     private Map<String, Object> service(long customer, String kind, Object... people) {
         return Map.of("customerId", customer, "kind", kind, "scheduledAt", LocalDateTime.now(ZONE).withNano(0).toString(),
-            "description", "确认活动安排", "participantIds", people);
+            "description", "确认活动安排", "participantIds", people, "showLevel", 1);
     }
     private long complete(UserEntity owner, long customer, String kind) throws Exception {
         long service = crm(owner, "POST", "/services", service(customer, kind), 201).path("service").path("id").asLong();
@@ -168,7 +208,10 @@ class CrmAcceptanceTests {
         crm(outsider, "GET", "/customers/" + customer, null, 404);
         crm(admin, "GET", "/customers/" + customer, null, 403);
         crm(head, "PUT", "/services/" + first, input, 403);
-        crm(participant, "POST", "/services/" + first + "/notes", Map.of("text", "不能代改"), 403);
+        var entry=crm(participant, "POST", "/services/" + first + "/notes", Map.of("text", "已接待"), 200).path("history").get(0);
+        assertThat(entry.path("actor").asText()).isEqualTo(participant.getDisplayName());
+        assertThat(entry.path("recordedAt").asText()).isNotBlank();
+        crm(head,"POST","/services/"+first+"/notes",Map.of("text","无权上传"),403);
         var linkedCustomer = crm(other, "GET", "/customers/" + customer, null, 200).path("customer");
         assertThat(linkedCustomer.path("canRegisterService").asBoolean()).isTrue();
         assertThat(linkedCustomer.path("phone").asText()).isEqualTo("****0021");
@@ -220,12 +263,12 @@ class CrmAcceptanceTests {
         long task = call(founder, "POST", "/tasks", Map.of(
             "title", "参访跟进", "detail", "整理会后清单", "assigneeId", founder.getId(), "priority", "normal",
             "startAt", Instant.now().toString(), "dueAt", Instant.now().plusSeconds(86400).toString()), 201).path("id").asLong();
-        crm(other, "POST", "/services/" + first + "/tasks", Map.of("taskId", task), 404);
         long founderCustomer = crm(founder, "POST", "/customers", company("创始人跟进客户", "19900000027"), 201).path("id").asLong();
         long own = crm(founder, "POST", "/services", service(founderCustomer, "OTHER"), 201).path("service").path("id").asLong();
-        var linked = crm(founder, "POST", "/services/" + own + "/tasks", Map.of("taskId", task), 200);
-        assertThat(linked.path("tasks").get(0).path("id").asLong()).isEqualTo(task);
+        assertThat(crm(founder,"GET","/services/"+own,null,200).path("tasks").isEmpty()).isTrue();
         assertThat(call(founder, "GET", "/tasks/" + task, null, 200).path("status").asText()).isEqualTo("todo");
+        jdbc.update("UPDATE dispatch_tasks SET reception_example=TRUE WHERE id=?",task);
+        assertThat(call(founder,"GET","/tasks",null,200).toString()).doesNotContain("参访跟进");
     }
 
     @Test void cancelledServicesKeepHistoryButDoNotGrantFullCustomerAccess() throws Exception {
@@ -266,6 +309,13 @@ class CrmAcceptanceTests {
         var order = crm(operator, "GET", "/customers/" + customer + "/orders", null, 200).get(0);
         long orderId = order.path("id").asLong();
         assertThat(order.path("remaining").asInt()).isEqualTo(6);
+        var music=new HashMap<>(service(customer,"SHOW"));
+        music.put("cardType","MUSIC");
+        crm(operator,"POST","/services",music,400);
+        var check=crm(operator,"GET","/customers/"+customer+"/admission?kind=SHOW&day="+today+"&showLevel=1&cardType=THEATRE",null,200);
+        assertThat(check.path("available").asInt()).isEqualTo(6);
+        assertThat(check.path("reason").asText()).isEmpty();
+        assertThat(crm(operator,"GET","/roster",null,200).get(0).path("level").asInt()).isEqualTo(1);
         long completed = complete(operator, customer, "SHOW");
         var used = crm(operator, "POST", "/orders/" + orderId + "/uses", Map.of("serviceId", completed), 200);
         assertThat(used.path("remaining").asInt()).isEqualTo(5);
@@ -284,7 +334,8 @@ class CrmAcceptanceTests {
         assertThat(refunded.path("usable").asBoolean()).isFalse();
         assertThat(refunded.path("uses").size()).isEqualTo(1);
         crm(operator, "GET", "/admin/shop-cash", null, 403);
-        crm(operator, "POST", "/orders/" + orderId + "/uses", Map.of("serviceId", complete(operator, customer, "SHOW")), 409);
+        crm(operator,"POST","/services",service(customer,"SHOW"),400);
+        crm(operator, "POST", "/orders/" + orderId + "/uses", Map.of("serviceId", completed), 409);
     }
 
     @Test void receptionRequiresCustomerAccessBeforeAssigningOrChangingCustomer() throws Exception {
@@ -681,7 +732,6 @@ class CrmAcceptanceTests {
         long originalTask = call(owner, "POST", "/tasks", Map.of(
             "title", "原客户跟进", "detail", "准备接待", "assigneeId", owner.getId(), "priority", "normal",
             "startAt", Instant.now().toString(), "dueAt", Instant.now().plusSeconds(86400).toString()), 201).path("id").asLong();
-        crm(owner, "POST", path + "/tasks", Map.of("taskId", originalTask), 200);
         var old = crm(owner, "POST", path + "/notes", Map.of("text", "原客户的跟进内容"), 200);
         crm(owner, "POST", path + "/corrections", Map.of(
             "customerId", destination, "actualAt", old.path("service").path("actualAt").asText(),
@@ -702,7 +752,7 @@ class CrmAcceptanceTests {
             .contains("原客户的跟进内容", "确认活动安排", "核对原客户档案");
         allow(founder, original, owner);
         var bothCustomers = crm(owner, "GET", path, null, 200);
-        assertThat(bothCustomers.path("tasks").get(0).path("id").asLong()).isEqualTo(originalTask);
+        assertThat(bothCustomers.path("tasks").isEmpty()).isTrue();
         assertThat(bothCustomers.path("history").toString())
             .contains("原客户的跟进内容", "确认活动安排", "新客户的跟进内容");
     }
@@ -783,12 +833,15 @@ class CrmAcceptanceTests {
             .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store")).andExpect(content().bytes(data));
         crm(admin, "GET", "/admin/contracts/" + id + "/pdf", null, 403);
         crm(staff, "GET", "/admin/contracts", null, 403);
-        assertThat(crm(hr, "POST", "/admin/contract-reminders", null, 200).path("sent").asInt()).isEqualTo(1);
-        assertThat(crm(hr, "POST", "/admin/contract-reminders", null, 200).path("sent").asInt()).isZero();
-        var notifications = call(hr, "GET", "/notifications", null, 200).path("items");
-        assertThat(notifications.size()).isEqualTo(1);
-        assertThat(notifications.get(0).path("type").asText()).isEqualTo("contract-reminder");
-        assertThat(notifications.toString()).doesNotContain("课程演示合同", staff.getDisplayName());
+        jdbc.update("UPDATE users SET phone=? WHERE id=?","13900001234",staff.getId());
+        for(int days:new int[]{61,60,59,30,7}) {
+            var end=date.plusDays(days);
+            jdbc.update("UPDATE crm_contracts SET end_on=? WHERE id=?",end,id);
+            org.mockito.Mockito.when(sms.send("contract-"+id+"-"+end+"-"+days,"13900001234",end,days)).thenReturn(true);
+            assertThat(crm(hr,"POST","/admin/contract-reminders",null,200).path("sent").asInt())
+                .isEqualTo(days==60 || days==30 ? 1 : 0);
+            assertThat(crm(hr,"POST","/admin/contract-reminders",null,200).path("sent").asInt()).isZero();
+        }
         grants(admin, hr);
         crm(hr, "GET", "/admin/contracts/" + id + "/pdf", null, 403);
     }

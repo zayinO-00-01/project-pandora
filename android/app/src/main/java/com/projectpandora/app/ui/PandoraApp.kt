@@ -126,7 +126,7 @@ import java.time.format.DateTimeFormatter
     }},actions={
         if(state.screen=="day" && state.selectedTaskId==null && !state.dispatchOpen)Row(Modifier.padding(end=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             if(companyTab==COMPANY_CALENDAR)CompanyBookButton("全部任务",R.drawable.company_task_book,!state.saving) {model.screen("tasks")}
-            if(companyTab==COMPANY_CRM || companyTab==COMPANY_HR)WorkspaceHeaderButton("刷新",R.drawable.console_sync,!state.saving && businessRefresh!=null) {
+            if(companyTab==COMPANY_CRM)WorkspaceHeaderButton("刷新",R.drawable.console_sync,!state.saving && businessRefresh!=null) {
                 businessRefresh?.invoke()
             }
             if(companyTab==COMPANY_CALENDAR)CompanyBookButton("通讯录",R.drawable.company_phone_book,!state.saving) {model.screen("directory")}

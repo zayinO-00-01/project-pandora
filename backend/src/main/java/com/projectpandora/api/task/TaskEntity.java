@@ -21,6 +21,7 @@ import java.util.Set;
 
 @Entity
 @Table(name = "dispatch_tasks")
+@org.hibernate.annotations.SQLRestriction("reception_example = false")
 public class TaskEntity {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

@@ -83,7 +83,7 @@ private fun CrmDateTime(label: String, value: String, enabled: Boolean, change: 
 }
 
 @Composable
-internal fun CrmCustomerForm(initial: CrmCustomer?, busy: Boolean, error: String?, dismiss: () -> Unit,
+internal fun CrmCustomerForm(initial: CrmCustomer?, directory:List<CrmCustomer>, busy: Boolean, error: String?, dismiss: () -> Unit,
                              submit: (CrmCustomerInput) -> Unit) {
     var name by rememberSaveable {mutableStateOf(initial?.name.orEmpty())}
     var company by rememberSaveable {mutableStateOf(initial?.companyName.orEmpty())}
@@ -93,41 +93,101 @@ internal fun CrmCustomerForm(initial: CrmCustomer?, busy: Boolean, error: String
     var email by rememberSaveable {mutableStateOf(initial?.email.orEmpty())}
     var job by rememberSaveable {mutableStateOf(initial?.jobTitle.orEmpty())}
     var cooperation by rememberSaveable {mutableStateOf(initial?.cooperation ?: "POTENTIAL")}
-    CrmDialog("客户资料",busy,error,name.isNotBlank()&&company.isNotBlank(),dismiss,
-        {submit(initial.formInput(name,phone,company,cooperation,gender,identity,email,job))}) {
-        CrmField(name,"姓名",120,!busy){name=it}
-        CrmField(company,"所属公司",120,!busy){company=it}
+    var kind by rememberSaveable {mutableStateOf(initial?.kind ?: "PERSON")}
+    var contact by rememberSaveable {mutableStateOf(initial?.contactName.orEmpty())}
+    var parent by rememberSaveable {mutableLongStateOf(initial?.parentId ?: 0L)}
+    var annual by rememberSaveable {mutableStateOf(initial?.annualPurchased==true)}
+    val corp=kind=="COMPANY"
+    val companies=directory.filter{it.kind=="COMPANY" && it.id!=initial?.id}
+    val parentName=companies.find{it.id==parent}?.name
+    CrmDialog("客户资料",busy,error,name.isNotBlank()&&(!corp || contact.isNotBlank()),dismiss,
+        {submit(initial.formInput(name,phone,if(corp)name else parentName ?: company,cooperation,gender,identity,email,job)
+            .copy(kind=kind,contactName=contact,parentId=parent,annualPurchased=annual))}) {
+        if(initial==null) CrmPicker("客户类型",if(corp)"公司客户" else "个人客户",listOf("PERSON" to "个人客户","COMPANY" to "公司客户"),!busy){kind=it}
+        CrmField(name,if(corp)"公司全称" else "姓名",120,!busy){name=it}
+        if(corp) CrmField(contact,"对接人",120,!busy){contact=it}
+        CrmPicker(if(corp)"上级公司" else "所属公司",parentName ?: "无关联公司",
+            listOf(0L to "无关联公司")+companies.map{it.id to it.name},!busy){parent=it;company=""}
+        if(!corp && parent==0L) CrmField(company,"其他公司名称（可选）",120,!busy){company=it}
+        CrmPicker("已购买年卡",if(annual)"是" else "否",listOf(true to "是",false to "否"),!busy){annual=it}
         CrmPicker("合作状态",if(cooperation=="PARTNER")"已合作" else "潜在合作",listOf("POTENTIAL" to "潜在合作","PARTNER" to "已合作"),!busy){cooperation=it}
-        CrmPicker("性别",gender,listOf("男" to "男","女" to "女","未填写" to "未填写"),!busy){gender=it}
-        CrmField(job,"职务",80,!busy){job=it};CrmField(phone,"电话",30,!busy){phone=it}
-        CrmField(identity,"身份证号",18,!busy){identity=it};CrmField(email,"电子邮箱",160,!busy){email=it}
+        if(!corp) CrmPicker("性别",gender,listOf("男" to "男","女" to "女","未填写" to "未填写"),!busy){gender=it}
+        if(!corp) CrmField(job,"职务",80,!busy){job=it};CrmField(phone,"电话",30,!busy){phone=it}
+        if(!corp) CrmField(identity,"身份证号",18,!busy){identity=it};CrmField(email,"电子邮箱",160,!busy){email=it}
     }
 }
 
 @Composable
 internal fun CrmServiceForm(initial: CrmService?, customer: CrmCustomer?, customers: List<CrmCustomer>,
                             members: List<CrmMember>, busy: Boolean, error: String?, dismiss: () -> Unit,
-                            state: com.projectpandora.app.AppState, model: com.projectpandora.app.PandoraViewModel, submit: (CrmServiceInput) -> Unit) {
+                            state: com.projectpandora.app.AppState, model: com.projectpandora.app.PandoraViewModel, initialKind:String?, submit: (CrmServiceInput) -> Unit) {
     val available = (listOfNotNull(customer) + customers).distinctBy { it.id }
         .filter { it.canRegisterService || it.id == initial?.customerId }
     var customerId by rememberSaveable { mutableStateOf(initial?.customerId ?: customer?.id) }
-    var kind by rememberSaveable { mutableStateOf(initial?.kind ?: "VISIT") }
+    var kind by rememberSaveable { mutableStateOf(initial?.kind ?: initialKind ?: "VISIT") }
     var date by rememberSaveable { mutableStateOf(initial?.scheduledAt ?: currentTime().toString()) }
     var description by rememberSaveable { mutableStateOf(initial?.description.orEmpty()) }
     var people by rememberSaveable { mutableStateOf(ArrayList(initial?.participants.orEmpty().map { it.id })) }
+    val session=state.session ?: return
+    var level by rememberSaveable {mutableIntStateOf(initial?.showLevel ?: 2)}
+    var card by rememberSaveable {mutableStateOf(initial?.cardType ?: "THEATRE")}
+    var guests by rememberSaveable {mutableStateOf(ArrayList(initial?.guests.orEmpty().map{it.id}))}
+    var choosingGuests by remember {mutableStateOf(false)}
+    if(choosingGuests) {
+        var search by remember {mutableStateOf("")}
+        AlertDialog(onDismissRequest={choosingGuests=false},title={Text("选择参加员工")},text={
+            Column {
+                OutlinedTextField(search,{search=it},label={Text("搜索姓名")},singleLine=true)
+                Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())) {
+                    members.filter { it.id!=session.userId && it.id !in people && it.name.contains(search.trim(),true) }.forEach { person ->
+                        Surface(onClick={guests=ArrayList(if(person.id in guests) guests-person.id else guests+person.id)}) {
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                                Checkbox(person.id in guests,null,Modifier.padding(12.dp))
+                                Text(person.name)
+                            }
+                        }
+                    }
+                }
+            }
+        },confirmButton={TextButton(onClick={choosingGuests=false}){Text("完成 · "+guests.size+" 人")}})
+    }
     var selectingPeople by remember {mutableStateOf(false)}
-    if(selectingPeople)AssigneeDirectoryDialog(state,people,{id->people=ArrayList(if(id in people)people-id else people+id)},model::loadDispatchMembers,title="选择参与人员",candidates=state.dispatchMembers.filter{person->members.any{it.id==person.id}},limit=30){selectingPeople=false}
+    if(selectingPeople)AssigneeDirectoryDialog(state,people,{id->people=ArrayList(if(id in people)people-id else people+id)},model::loadDispatchMembers,title="选择接待人员",candidates=state.dispatchMembers.filter{person->person.id !in guests && members.any{it.id==person.id}},limit=30){selectingPeople=false}
     val selected = customerId
-    CrmDialog(if (initial == null) "登记服务" else "修改服务安排", busy, error, selected != null && description.isNotBlank(), dismiss,
-        { selected?.let { submit(CrmServiceInput(it, kind, date, description, people.toSet())) } }) {
+    val day=date.take(10)
+    var result by remember(selected,kind,day,level,card){mutableStateOf<Admission?>(null)}
+    var failure by remember(selected,kind,day,level,card){mutableStateOf<String?>(null)}
+    LaunchedEffect(selected,kind,day,level,card) {
+        if(selected!=null) try {
+            result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ApiClient(session.server).admission(session,selected,kind,day,level,card)
+            }
+        } catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(e:Exception){failure=e.message ?: "资格核验失败"}
+    }
+    CrmDialog(if (initial == null) "登记服务" else "修改服务安排", busy, error, selected != null && result?.reason=="" && description.isNotBlank(), dismiss,
+        { selected?.let { submit(CrmServiceInput(it, kind, date, description, people.toSet(), guests.toSet(),level,card)) } }) {
         CrmPicker("客户", available.firstOrNull { it.id == selected }?.name ?: "请选择", available.map { it.id to it.name }, !busy) {
             customerId = it
         }
-        CrmPicker("业务类型", crmServiceKinds.getValue(kind), crmServiceKinds.entries.map { it.key to it.value }, !busy) { kind = it }
+        CrmPicker("业务类型", crmServiceKinds.getValue(kind), crmServiceKinds.entries.map { it.key to it.value }, !busy) { kind = it; if(it!="OTHER") guests=arrayListOf() }
+        if(kind=="SHOW") {
+            CrmPicker("场次最低等级",tierName(level),(1..3).map{it to tierName(it)},!busy){level=it}
+            val cards=listOf("THEATRE" to "剧场年卡","MUSIC" to "音乐年卡")
+            CrmPicker("指定年卡",cards.first{it.first==card}.second,cards,!busy){card=it}
+        }
         CrmDateTime("计划时间", date, !busy) { date = it }
+        if(selected!=null) AdmissionSummary(kind,result,failure)
+        if(kind=="OTHER") {
+            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                Text("本公司员工",Modifier.weight(1f))
+                TextButton(enabled=!busy,onClick={choosingGuests=true}){Text("选择参加对象 ＋")}
+            }
+            Text(members.filter{it.id in guests}.joinToString("、"){it.name}.ifEmpty{"未选员工"},style=MaterialTheme.typography.bodyMedium)
+        }
         CrmField(description, "服务说明", 2000, !busy, long = true) { description = it }
         Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-            Text("参与人员",Modifier.weight(1f));IconButton(onClick={selectingPeople=true;model.loadDispatchMembers()},enabled=!busy){Text("+")}
+            Text("接待人员",Modifier.weight(1f));IconButton(onClick={selectingPeople=true;model.loadDispatchMembers()},enabled=!busy){Text("+")}
         }
         people.forEach {id->
             val person=state.dispatchMembers.firstOrNull{it.id==id} ?: UserSummary(id,"",members.firstOrNull{it.id==id}?.name ?: "原成员","STAFF")
@@ -180,10 +240,11 @@ internal fun CrmChoiceForm(title: String, label: String, options: List<Pair<Long
 }
 
 @Composable
-internal fun CrmTextForm(title: String, label: String, max: Int, busy: Boolean, error: String?, dismiss: () -> Unit, submit: (String) -> Unit) {
+internal fun CrmTextForm(title: String, label: String, max: Int, busy: Boolean, error: String?, dismiss: () -> Unit, hint:String?=null, submit: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     CrmDialog(title, busy, error, text.isNotBlank(), dismiss, { submit(text) }) {
         CrmField(text, label, max, !busy, long = true) { text = it }
+        hint?.let { Text(it,style=MaterialTheme.typography.bodySmall) }
     }
 }
 

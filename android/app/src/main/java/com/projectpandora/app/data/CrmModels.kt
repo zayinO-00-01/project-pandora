@@ -1,14 +1,16 @@
 package com.projectpandora.app.data
 
+internal data class RosterEntry(val id:Long,val name:String,val level:Int,val cards:List<String>)
+internal data class Admission(val level:Int,val required:Int,val available:Int,val reason:String)
 internal data class CrmMember(val id: Long, val name: String)
 internal data class CrmCustomer(
     val id: Long, val kind: String, val name: String, val contactName: String, val phone: String, val editable: Boolean,
     val canRegisterService: Boolean = false,
     val companyName: String = "", val cooperation: String = "POTENTIAL", val gender: String = "未填写",
     val idNumber: String = "", val email: String = "", val jobTitle: String = "",
-    val allowedFields: Set<String> = emptySet(), val grantEndsAt: String? = null, val grantRemainingMillis: Long? = null,
+    val allowedFields: Set<String> = emptySet(), val grantEndsAt: String? = null, val grantRemainingMillis: Long? = null, val parentId:Long?=null, val annualPurchased:Boolean=false,
 )
-internal data class CrmCustomerInput(val kind: String, val name: String, val contactName: String, val phone: String, val companyName: String, val cooperation: String, val gender: String, val idNumber: String, val email: String, val jobTitle: String)
+internal data class CrmCustomerInput(val kind: String, val name: String, val contactName: String, val phone: String, val companyName: String, val cooperation: String, val gender: String, val idNumber: String, val email: String, val jobTitle: String, val parentId:Long?=null,val annualPurchased:Boolean?=null)
 internal fun CrmCustomer?.formInput(name: String, phone: String, company: String, cooperation: String,
                                     gender: String, identity: String, email: String, job: String) =
     CrmCustomerInput(this?.kind ?: "PERSON", name, this?.contactName.orEmpty(), phone, company, cooperation, gender, identity, email, job)
@@ -18,9 +20,12 @@ internal data class CrmService(
     val id: Long, val customerId: Long, val customerName: String, val owner: CrmMember, val kind: String, val status: String,
     val scheduledAt: String, val actualAt: String?, val description: String, val participants: List<CrmMember>,
     val paymentStatus: String, val editable: Boolean, val canTransfer: Boolean, val canCorrect: Boolean, val handoverRequired:Boolean=false,
+    val showLevel:Int?=null,val cardType:String?=null,val guests:List<CrmMember>?=null,
+    val confirmed:Boolean=false,val latestNote:String?=null,
 )
 internal data class CrmServiceInput(
     val customerId: Long, val kind: String, val scheduledAt: String, val description: String, val participantIds: Set<Long>,
+    val guestIds:Set<Long>?=null,val showLevel:Int?=null,val cardType:String?=null,
 )
 internal data class CrmEvent(val id: Long, val actor: String, val eventType: String, val detail: String, val recordedAt: String)
 internal data class CrmTask(val id: Long, val title: String)
@@ -30,6 +35,7 @@ internal data class CrmOrder(
     val id: Long, val source: String, val number: String, val product: String, val status: String, val startsOn: String?,
     val expiresOn: String?, val remaining: Int?, val usable: Boolean, val mayReverse: Boolean, val uses: List<CrmCardUse>,
     val plan:String?=null, val benefit:String?=null,val quota:Int?=null,val entitlementStatus:String?=null,val eligibleKinds:List<String>?=null,
+    val paidCents:Long?=null,val cashbackCents:Long?=null,val orderedAt:String?=null,val description:String?=null,
 )
 
 // Gson bypasses Kotlin defaults when older servers omit newly added fields.
@@ -49,6 +55,6 @@ internal data class FieldGrant(val userId:Long,val fields:Set<String>,val starts
 internal data class CustomerAccess(val viewers:List<Long>,val contacts:List<Long>,val grants:List<FieldGrant>)
 internal fun CrmOrder.matches(row:CrmService,user:Long):Boolean {
     val date=row.actualAt?.take(10) ?: return false
-    return usable && row.owner.id==user && row.status=="COMPLETED" &&
+    return usable && (row.kind!="SHOW" || row.cardType==null || (row.cardType=="MUSIC")==(benefit=="音乐年卡")) && row.owner.id==user && row.status=="COMPLETED" &&
         row.kind in (eligibleKinds ?: listOf("SHOW")) && date>=startsOn.orEmpty() && date<expiresOn.orEmpty()
 }
