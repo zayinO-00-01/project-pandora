@@ -41,7 +41,8 @@ class MallTests {
         String id=saved.at("/orders/0/id").asText();
         assertThat(saved.path("available").asInt()).isEqualTo(10200);
         assertThat(call(a,"/orders",input,200).path("orders").size()).isEqualTo(1);
-        assertThat(wallet(token("staff")).at("/orders/0/id").asText()).isEqualTo(id);
+        a=token("staff");
+        assertThat(wallet(a).at("/orders/0/id").asText()).isEqualTo(id);
         assertThat(wallet(b).at("/gifts/0/stock").asInt()).isEqualTo(stock-2);
         input.put("count",3);call(a,"/orders",input,409);
         call(b,"/orders/"+id+"/refund",Map.of(),404);

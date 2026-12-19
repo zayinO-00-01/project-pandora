@@ -29,7 +29,12 @@ class CrmController {
         this.profiles = profiles;
     }
 
-    record Text(String text) {}
+    record Text(String text) {
+        @com.fasterxml.jackson.annotation.JsonAnySetter
+        public void rejectExtraField(String key, Object value) {
+            throw new IllegalArgumentException("仅可提交服务内容");
+        }
+    }
     record Reason(String reason) {}
 
     record Use(Long serviceId) {}

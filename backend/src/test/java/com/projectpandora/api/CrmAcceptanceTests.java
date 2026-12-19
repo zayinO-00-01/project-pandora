@@ -85,6 +85,34 @@ class CrmAcceptanceTests {
         });
         assertThat(amounts).containsExactlyInAnyOrderEntriesOf(Map.of("RECEIPT", 80_000L, "REFUND", 5_000L));
     }
+    @Test void importedRebateBelongsToPaidOrderAndSurvivesLegacyUpdates() throws Exception {
+        var founder=user("rebate-founder",Role.FOUNDER,null);
+        grants(user("rebate-admin",Role.ADMIN,null),founder,"SHOP_IMPORT");
+        var day=LocalDate.now(ZONE);
+        String row="mall-export,m-rebate,r001,GENERAL,PAID,100,,"+day+",,Rebate,18999994411,"+founder.getId()+",100,Product,"+day+"T09:00:00,";
+        String header=MALL_HEADER.strip()+",cashbackAmount\n";
+        var added=crm(founder,"POST","/admin/imports",Map.of("csv",header+row+",8.90","apply",true),200);
+        assertThat(added.path("committed").asBoolean()).isTrue();
+        long customer=importedCustomer(founder,"Rebate");
+        assertThat(upload(founder,row,true).path("committed").asBoolean()).isTrue();
+        var order=crm(founder,"GET","/customers/"+customer+"/orders",null,200).get(0);
+        assertThat(order.path("cashbackCents").asLong()).isEqualTo(890);
+        assertThat(order.path("paidCents").asLong()).isEqualTo(10000);
+        assertThat(crm(founder,"POST","/admin/imports",Map.of("csv",header+row+",120","apply",true),200).path("committed").asBoolean()).isFalse();
+    }
+    @Test void serviceNotesRequireAnAuthorizedHostAndServerAuthorship() throws Exception {
+        var founder=user("note-founder",Role.FOUNDER,null);
+        var host=user("note-host",Role.STAFF,founder);
+        long cid=companyFor(founder,"NoteCustomer","19999994422",host);
+        long sid=crm(founder,"POST","/services",service(cid,"OTHER",host.getId()),201).at("/service/id").asLong();
+        String path="/services/"+sid+"/notes";
+        crm(host,"POST",path,Map.of("text","wrong","actorId",founder.getId()),400);
+        var result=crm(host,"POST",path,Map.of("text","arrived"),200);
+        assertThat(result.at("/history/0/actor").asText()).isEqualTo(host.getDisplayName());
+        assertThat(result.at("/service/latestNote").asText()).isEqualTo("arrived");
+        crm(founder,"DELETE","/customers/"+cid+"/viewers/"+host.getId(),null,204);
+        crm(host,"POST",path,Map.of("text","removed"),404);
+    }
     private void grants(UserEntity admin, UserEntity target, String... rights) throws Exception {
         crm(admin, "PUT", "/admin/permissions/" + target.getId(), Map.of("permissions", rights), 200);
     }
@@ -112,6 +140,12 @@ class CrmAcceptanceTests {
         var record=crm(founder,"POST","/services",input,201).path("service");
         assertThat(record.path("guests").get(0).path("id").asLong()).isEqualTo(guest.getId());
         crm(guest,"GET","/services/"+record.path("id").asLong(),null,404);
+        allow(founder,id,guest);
+        grants(user("tier-admin",Role.ADMIN,null),founder,"SERVICE_CORRECT");
+        String path="/services/"+record.path("id").asLong();
+        var completed=crm(founder,"PUT",path+"/status",Map.of("status","COMPLETED"),200).path("service");
+        crm(founder,"POST",path+"/corrections",Map.of("ownerId",guest.getId(),"actualAt",completed.path("actualAt").asText(),
+            "description","ordinary event","reason","correct host"),400);
         giveMembership(id,founder.getId(),"JOY");
         input.put("kind","VISIT");
         crm(founder,"POST","/services",input,400);
@@ -316,6 +350,7 @@ class CrmAcceptanceTests {
         assertThat(check.path("available").asInt()).isEqualTo(6);
         assertThat(check.path("reason").asText()).isEmpty();
         assertThat(crm(operator,"GET","/roster",null,200).get(0).path("level").asInt()).isEqualTo(1);
+        assertThat(crm(operator,"GET","/customers/"+customer,null,200).at("/customer/annualPurchased").asBoolean()).isTrue();
         long completed = complete(operator, customer, "SHOW");
         var used = crm(operator, "POST", "/orders/" + orderId + "/uses", Map.of("serviceId", completed), 200);
         assertThat(used.path("remaining").asInt()).isEqualTo(5);
@@ -330,6 +365,7 @@ class CrmAcceptanceTests {
         assertThat(crm(operator, "GET", "/customers/" + customer + "/orders", null, 200).get(0).path("usable").asBoolean()).isTrue();
         var full = upload(operator, middle + "REFUNDED,600,600," + today + "," + today + tail, true);
         assertThat(full.path("committed").asBoolean()).isTrue();
+        assertThat(crm(operator,"GET","/customers/"+customer,null,200).at("/customer/annualPurchased").asBoolean()).isFalse();
         var refunded = crm(operator, "GET", "/customers/" + customer + "/orders", null, 200).get(0);
         assertThat(refunded.path("usable").asBoolean()).isFalse();
         assertThat(refunded.path("uses").size()).isEqualTo(1);

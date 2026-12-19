@@ -30,8 +30,7 @@ class TaskDemoTests {
             .content(json.writeValueAsString(Map.of("username", name, "password", "demo1234"))))
             .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
     }
-    JsonNode unrelated() throws Exception {
-        var admin=login("admin");var founder=login("founder");
+    JsonNode unrelated(JsonNode admin, JsonNode founder) throws Exception {
         mvc.perform(post("/api/v1/admin/users").header("Authorization",token(admin)).contentType(MediaType.APPLICATION_JSON)
             .content(json.writeValueAsString(Map.of("username","task_unrelated","password","demo1234","role","STAFF",
                 "displayName","外部成员","managerId",founder.get("userId").asLong(),"phone","13900000002","idCard",TestIdentity.card(430))))).andExpect(status().isCreated());
@@ -86,7 +85,7 @@ class TaskDemoTests {
     }
 
     @Test void roleScopesExcludeUnrelatedAssignments() throws Exception {
-        var admin = login("admin"); var founder = login("founder"); var leader = login("team_lead"); var staff = login("staff"); var other = unrelated();
+        var admin = login("admin"); var founder = login("founder"); var leader = login("team_lead"); var staff = login("staff"); var other = unrelated(admin,founder);
         var direct = create(founder, staff, "直属任务");
         var own = create(founder, leader, "领导本人任务");
         var hidden = create(founder, other, "无关任务");
@@ -110,7 +109,7 @@ class TaskDemoTests {
     }
 
     @Test void onlyAssigneeCanUpdateIncludingCreatorAndAdmin() throws Exception {
-        var leader = login("team_lead"); var staff = login("staff"); var admin = login("admin"); var founder = login("founder"); var other = unrelated();
+        var leader = login("team_lead"); var staff = login("staff"); var admin = login("admin"); var founder = login("founder"); var other = unrelated(admin,founder);
         var task = create(leader, staff, "受保护任务"); long id = task.get("id").asLong();
         for (var user : new JsonNode[]{leader, admin, other})
             mvc.perform(put("/api/v1/tasks/" + id + "/progress").header("Authorization", token(user))
@@ -161,7 +160,7 @@ class TaskDemoTests {
     }
 
     @Test void dispatchPanelContainsOnlyTenNewestAuthorizedTasks() throws Exception {
-        var leader = login("team_lead"); var staff = login("staff"); var admin = login("admin"); var founder = login("founder"); var other = unrelated();
+        var leader = login("team_lead"); var staff = login("staff"); var admin = login("admin"); var founder = login("founder"); var other = unrelated(admin,founder);
         var ids = new java.util.ArrayList<Long>();
         for (int i = 0; i < 12; i++) ids.add(create(leader, staff, "任务" + i).get("id").asLong());
         create(founder, other, "不应显示");

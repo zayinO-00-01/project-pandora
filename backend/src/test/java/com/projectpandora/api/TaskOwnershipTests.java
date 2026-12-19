@@ -63,7 +63,14 @@ class TaskOwnershipTests {
         assertThat(ids(read(mvc.perform(get("/api/v1/tasks").param("userId",String.valueOf(primary.id()))
             .header("Authorization",founder.token()))))).contains(sharedId).doesNotContain(peerId);
 
-        for (var account : List.of(founder, primary, secondary, login("staff"))) {
+        for (var account : List.of(founder, primary, secondary)) {
+            checkViews(account,shared,sharedId,day);
+        }
+        checkViews(login("staff"),shared,sharedId,day);
+        mvc.perform(get("/api/v1/tasks/"+sharedId).header("Authorization",primary.token())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/tasks/"+sharedId).header("Authorization",peer.token())).andExpect(status().isForbidden());
+    }
+    private void checkViews(Login account, JsonNode shared, long sharedId, LocalDate day) throws Exception {
             var detail = read(mvc.perform(get("/api/v1/tasks/"+sharedId).header("Authorization",account.token())));
             assertSameOwnership(shared, detail);
             var agenda = read(mvc.perform(get("/api/v1/tasks/calendar/day").param("date",day.toString())
@@ -71,8 +78,6 @@ class TaskOwnershipTests {
             var calendarTask = StreamSupport.stream(agenda.path("items").spliterator(),false)
                 .map(item -> item.path("task")).filter(task -> task.path("id").asLong() == sharedId).findFirst().orElseThrow();
             assertSameOwnership(shared, calendarTask);
-        }
-        mvc.perform(get("/api/v1/tasks/"+sharedId).header("Authorization",peer.token())).andExpect(status().isForbidden());
     }
 
     private record Login(long id,String role,String name,String token) {}

@@ -41,11 +41,13 @@ final class CrmCsv {
             else field.append(ch);
         }
         if (quoted || rows.size() < 2) throw bad("请选择包含订单的有效文件");
-        boolean mall = rows.get(0).equals(MALL_HEADER);
+        var expanded = new ArrayList<>(MALL_HEADER);
+        expanded.add("cashbackAmount");
+        boolean mall = rows.get(0).equals(MALL_HEADER) || rows.get(0).equals(expanded);
         if (!mall && !rows.get(0).equals(HEADER)) throw bad("请使用商城订单模板");
         if (!mall && (rows.size() > 201 || csv.length() > 128_000 || rows.stream().anyMatch(row -> row.size() > HEADER.size())))
             throw bad("CSV 最多 200 条，每条最多 12 列，大小不超过 128 KB");
-        if (mall && rows.stream().anyMatch(row -> row.size() != MALL_HEADER.size())) throw bad("订单列数不正确");
+        if (mall && rows.stream().anyMatch(row -> row.size() != rows.get(0).size())) throw bad("订单列数不正确");
         return rows.subList(1, rows.size());
     }
 }

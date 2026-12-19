@@ -64,7 +64,15 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
     private var organizationJob: Job? = null
     private var dispatchJob: Job? = null
     private var reviewsJob: Job? = null
-    init { store.session()?.let { restore(it) } }
+    init {
+        viewModelScope.launch {
+            sessionFailures.collect { (failed, error) ->
+                val current = state.value.session
+                if (current?.server == failed.server && current.token == failed.token) failure(error,false)
+            }
+        }
+        store.session()?.let { restore(it) }
+    }
     private fun api(session: Session): ApiClient {
         check(!state.value.developmentPreview) {"开发预览不提交数据，请退出预览并登录真实账号。"}
         return ApiClient(session.server)
@@ -1204,7 +1212,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
             generation++;refreshJob?.cancel();organizationJob?.cancel();dispatchJob?.cancel();reviewsJob?.cancel();store.clearSession()
             // Edits were already saved under the original server/user pair.
             mutable.value=AppState(server=state.value.server,username=state.value.username,
-                authError="登录已过期，请重新登录。未保存内容将由同一账号恢复。")
+                authError=if(e.replaced) e.message else "登录已过期，请重新登录。未保存内容将由同一账号恢复。")
         } else mutable.update {it.copy(saving=false,taskEditorError=if(taskEditor)message(e) else it.taskEditorError,editorError=if(editor)message(e) else it.editorError,
             notice=if(editor || taskEditor)it.notice else message(e))}
     }

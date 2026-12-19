@@ -1,5 +1,6 @@
 package com.projectpandora.api.security;
 
+import com.projectpandora.api.user.LoginClient;
 import com.projectpandora.api.user.UserRepository;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
@@ -39,6 +40,14 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                         .ifPresent(
                                 user -> {
                                     if (user.isDisabled() || user.getTokenVersion()!=(claims.get("ver")==null ? 0 : claims.get("ver",Integer.class))) {
+                                        SecurityContextHolder.clearContext();
+                                        return;
+                                    }
+                                    // Sessions issued before the client split require a fresh login.
+                                    LoginClient client = LoginClient.valueOf(claims.get("client", String.class));
+                                    Long session = claims.get("session", Long.class);
+                                    if (session == null || session != user.sessionVersion(client)) {
+                                        request.setAttribute(JsonAuthEntryPoint.REPLACED, true);
                                         SecurityContextHolder.clearContext();
                                         return;
                                     }

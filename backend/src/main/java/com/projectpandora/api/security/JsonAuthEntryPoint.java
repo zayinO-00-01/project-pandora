@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class JsonAuthEntryPoint implements AuthenticationEntryPoint {
 
+    static final String REPLACED = "SESSION_REPLACED";
     private final ObjectMapper objectMapper;
 
     public JsonAuthEntryPoint(ObjectMapper objectMapper) {
@@ -27,8 +28,10 @@ public class JsonAuthEntryPoint implements AuthenticationEntryPoint {
             throws IOException {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        boolean replaced = Boolean.TRUE.equals(request.getAttribute(REPLACED));
         objectMapper.writeValue(
                 response.getOutputStream(),
-                ApiError.of(401, "Unauthorized", "未登录", request.getRequestURI()));
+                ApiError.of(401, replaced ? REPLACED : "Unauthorized",
+                        replaced ? "您的账号已在其他设备登录，请重新登录。" : "未登录", request.getRequestURI()));
     }
 }

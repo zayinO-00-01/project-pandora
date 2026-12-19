@@ -1,4 +1,5 @@
 export async function api(path, { token, method = 'GET', body, signal, raw = false } = {}) {
+  if (path === '/auth/login') body = { ...body, client: 'WEB' };
   let response;
   const multipart = body instanceof FormData;
   try {
@@ -15,7 +16,7 @@ export async function api(path, { token, method = 'GET', body, signal, raw = fal
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const message = response.status === 401 && path !== '/auth/login'
-      ? '登录已失效，请重新登录。'
+      ? (data?.error === 'SESSION_REPLACED' ? '您的账号已在其他设备登录，请重新登录。' : '登录已失效，请重新登录。')
       : data?.message || (response.status === 401 ? '账号或密码错误。' : `请求失败（${response.status}），请重试。`);
     const error = new Error(message);
     error.status = response.status; throw error;

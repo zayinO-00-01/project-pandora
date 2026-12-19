@@ -11,7 +11,20 @@ import java.net.URI
 import java.net.SocketTimeoutException
 import java.time.LocalDate
 
-class ApiException(val status: Int, message: String): Exception(message)
+class ApiException(val status: Int, message: String, val replaced: Boolean = false): Exception(message)
+
+// CRM and the mall also issue requests outside the main view model.
+private val failures = kotlinx.coroutines.flow.MutableSharedFlow<Pair<Session,ApiException>>(
+    extraBufferCapacity=8, onBufferOverflow=kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+internal val sessionFailures: kotlinx.coroutines.flow.SharedFlow<Pair<Session,ApiException>> = failures
+
+private fun checkSession(status: Int, response: String, session: Session?) {
+    if (status != 401 || session == null) return
+    val replaced = runCatching { JsonParser.parseString(response).asJsonObject.get("error")?.asString }.getOrNull() == "SESSION_REPLACED"
+    val error = ApiException(401, if (replaced) "您的账号已在其他设备登录，请重新登录。" else "登录已过期，请重新登录。", replaced)
+    failures.tryEmit(session to error)
+    throw error
+}
 object ServerAddress {
     fun normalize(raw: String): String {
         val uri=try {URI(raw.trim())} catch(_:Exception) {throw IllegalArgumentException("请输入完整的 http:// 或 https:// 服务器地址")}
@@ -126,7 +139,7 @@ class ApiClient(address: String) {
     }
     fun deleteTodo(session: Session,id: String): DailyTodo = request("/personal-todos/$id","DELETE",null,session,DailyTodo::class.java)
     fun login(username: String, password: String): Session {
-        val result: LoginResponse=request("/auth/login","POST",mapOf("username" to username,"password" to password),null,LoginResponse::class.java)
+        val result: LoginResponse=request("/auth/login","POST",mapOf("username" to username,"password" to password,"client" to "ANDROID"),null,LoginResponse::class.java)
         if(result.role=="ADMIN")throw ApiException(403,"系统管理员请使用 Web 管理端，App 仅供业务账号使用")
         if(result.token.isNullOrBlank() || result.userId<=0 || result.role !in AppRoles.business)throw ApiException(502,"登录响应不完整，请检查服务地址")
         return Session(server,result.token,result.userId,result.role,result.displayName,username)
@@ -287,6 +300,7 @@ class ApiClient(address: String) {
             val status=connection.responseCode
             if(status !in 200..299) {
                 val response=connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use {it.readText()} ?: ""
+                checkSession(status,response,session)
                 val serverMessage=runCatching {JsonParser.parseString(response).asJsonObject.get("message")?.asString}.getOrNull()
                 throw ApiException(status,serverMessage ?: when(status) {
                     403->"无权操作这条记录"
@@ -317,6 +331,7 @@ class ApiClient(address: String) {
             val stream=if(status in 200..299)connection.inputStream else connection.errorStream
             val response=stream?.bufferedReader(Charsets.UTF_8)?.use {it.readText()} ?: ""
             if(status !in 200..299) {
+                checkSession(status,response,session)
                 val serverMessage=runCatching {JsonParser.parseString(response).asJsonObject.get("message")?.asString}.getOrNull()
                 throw ApiException(status,serverMessage ?: when(status) {
                     401->"账号密码错误或登录已过期，请重新登录"

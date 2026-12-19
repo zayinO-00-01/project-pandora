@@ -62,6 +62,7 @@ export function mallSheetRows(sheets) {
     result.push({
       row: index + 2, number: text(number), unsafeNumber,
       buyer: buyer || recipient, phone: !buyer || buyer === recipient ? text(get('手机号')) : '',
+      cashback: amount(get('合作返现') ?? get('合作返现金额')),
       description: text(get('商品信息')), orderAmount: amount(get('订单金额')),
       received: amount(get('实付金额')), exportedReceived: amount(get('实付金额')),
       orderedAt: dateTime(get('下单时间')), expiresOn: onlyDate(get('会员到期日')),
@@ -82,6 +83,7 @@ const validAmount = value => /^\d{1,9}(?:\.\d{1,2})?$/.test(value);
 const validDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value);
 
 export function mallImportRows(rows, owner) {
+  const withCashback = rows.some(row => row.cashback);
   const lines = [];
   const issues = [];
   const seen = new Set();
@@ -114,12 +116,16 @@ export function mallImportRows(rows, owner) {
     if (row.product === 'MEMBERSHIP' && row.expiresOn && !validDay(row.expiresOn)) {
       complain('请核对会员到期日。'); continue;
     }
+    if (row.cashback && (!validAmount(row.cashback) || Number(row.cashback) > (paid ? Number(row.received) : 0))) {
+      complain('合作返现须为非负金额且不超过实付金额。'); continue;
+    }
     lines.push([
       'mall-export', mallKey(row).slice('mall-export:'.length), row.number, row.product, row.status,
       paid ? row.received : '0', refunded ? row.refund : '', paid ? row.paidOn : '', refunded ? row.refundedOn : '',
       row.buyer, row.phone, owner, row.orderAmount, row.description, row.orderedAt,
       row.product === 'MEMBERSHIP' ? row.expiresOn : '',
+      ...(withCashback ? [row.cashback] : []),
     ].map(csvCell).join(','));
   }
-  return { csv: issues.length ? '' : [normalizedHeader, ...lines].join('\n'), issues };
+  return { csv: issues.length ? '' : [withCashback ? normalizedHeader + ',cashbackAmount' : normalizedHeader, ...lines].join('\n'), issues };
 }

@@ -27,11 +27,12 @@ public class AuthController {
         this.jwtService = jwtService;
     }
 
+    @org.springframework.transaction.annotation.Transactional
     @PostMapping("/login")
     public LoginResponse login(@Valid @RequestBody LoginRequest request) {
         UserEntity user =
                 userRepository
-                        .findByUsername(request.username())
+                        .lockByUsername(request.username())
                         .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED.value(), "用户名或密码错误"));
         if (user.isDisabled()) {
             throw new ApiException(HttpStatus.UNAUTHORIZED.value(), "账号已停用");
@@ -39,7 +40,9 @@ public class AuthController {
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             throw new ApiException(HttpStatus.UNAUTHORIZED.value(), "用户名或密码错误");
         }
-        String token = jwtService.createToken(user.getId(), user.getUsername(), user.getRole(),user.getTokenVersion());
+        long session = user.startSession(request.client());
+        String token = jwtService.createToken(user.getId(), user.getUsername(), user.getRole(),
+                user.getTokenVersion(), request.client(), session);
         return new LoginResponse(token, user.getRole().name(), user.getDisplayName(), user.getId());
     }
 }

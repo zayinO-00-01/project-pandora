@@ -596,7 +596,11 @@ class CrmWorkspace {
         String reason = required(input.reason(), 400, "更正原因");
         long customer = input.customerId() == null ? row.customerId() : input.customerId();
         long owner = input.ownerId() == null ? row.ownerId() : input.ownerId();
-        if (owner != row.ownerId()) scope.active(owner);
+        if (owner != row.ownerId()) {
+            scope.active(owner);
+            if (all.guests().getOrDefault(id,List.of()).stream().anyMatch(guest -> guest.id() == owner))
+                throw bad("活动参加对象不能同时担任负责人");
+        }
         boolean changedCustomer = customer != row.customerId();
         if (owner == scope.id() && (changedCustomer || owner != row.ownerId())) checkServiceCustomer(scope, all, customer);
         else if (changedCustomer) visibleCustomer(scope, all, customer);

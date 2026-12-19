@@ -113,7 +113,7 @@ class CrmCommerce {
     record ImportResult(boolean committed, boolean ready, boolean alreadyImported, List<ImportRow> rows) {}
     private record Incoming(String source, String member, String number, String product, long total, long refund,
                             LocalDate paidOn, LocalDate refundedOn, CustomerInput customer, long owner,
-                            Long orderAmount, String productDescription, LocalDateTime orderedAt, LocalDate membershipExpiresOn) {
+                            Long orderAmount, String productDescription, LocalDateTime orderedAt, LocalDate membershipExpiresOn, Long cashback) {
         String memberKey() { return source + ":" + member; }
     }
     record CashSummary(String kind, long receipts, long refunds) {}
@@ -151,7 +151,7 @@ class CrmCommerce {
         return value.toLowerCase(Locale.ROOT);
     }
     private Incoming parse(List<String> cols, Scope scope) {
-        boolean mall = cols.size() == CrmCsv.MALL_HEADER.size();
+        boolean mall = cols.size() >= CrmCsv.MALL_HEADER.size();
         if (!mall && cols.size() != CrmCsv.HEADER.size()) throw bad("订单列数不正确");
         String source = identifier(cols.get(0), 40);
         if (mall != MALL_SOURCE.equals(source)) throw bad("请使用与订单来源相符的导入模板");
@@ -186,9 +186,12 @@ class CrmCommerce {
         }
         var membershipExpiry = mall && product.equals("MEMBERSHIP") ? date(cols.get(15)) : null;
         if (membershipExpiry != null && paid != null && membershipExpiry.isBefore(paid)) throw bad("会员到期日不能早于支付日期");
+        Long cashback = cols.size() > 16 && !cols.get(16).isBlank() ? cents(cols.get(16)) : null;
+        if (cashback != null && (cashback > total || (paid == null && cashback != 0)))
+            throw bad("合作返现不能超过订单实付金额");
         return new Incoming(source, identifier(cols.get(1), 80), identifier(cols.get(2), 80), product, total, refund, paid,
             refunded, CrmWorkspace.clean(new CustomerInput("PERSON", cols.get(9), "", cols.get(10))), owner,
-            orderAmount, description, orderedAt, membershipExpiry);
+            orderAmount, description, orderedAt, membershipExpiry, cashback);
     }
 
     @Transactional
@@ -268,6 +271,7 @@ class CrmCommerce {
                 || (in.refund() == previousRefund && !Objects.equals(old.lastRefundOn(), in.refundedOn())))
                 throw conflict("与已导入订单冲突，请核对会员、商品、负责人和历史收退款");
             if (Objects.equals(old.paidOn(), in.paidOn()) && in.refund() == previousRefund
+                && (in.cashback() == null || old.cashbackCents() == in.cashback())
                 && Objects.equals(old.membershipExpiresOn(), in.membershipExpiresOn()))
                 return new ImportRow(index, in.memberKey(), in.number(), "SKIPPED", "相同订单已存在");
         }
@@ -305,12 +309,25 @@ class CrmCommerce {
             db.write("UPDATE crm_orders SET total_cents=?,paid_on=?,refunded_cents=?,last_refund_on=?,membership_expires_on=? WHERE id=?",
                 in.total(), in.paidOn(), in.refund(), in.refundedOn(), in.membershipExpiresOn(), orderId);
         }
+        // Mirror V48 for subsequent payments and full refunds. A different paid card still counts.
+        if ("ANNUAL_CARD".equals(in.product()) && in.paidOn() != null &&
+                (old == null || old.paidOn() == null || old.refundedCents() != in.refund())) {
+            boolean purchased = db.number("""
+                SELECT COUNT(*) FROM crm_orders WHERE customer_id=? AND product='ANNUAL_CARD'
+                  AND paid_on IS NOT NULL AND refunded_cents<total_cents
+                """, customer) > 0;
+            db.write("UPDATE crm_customers SET annual_purchased=? WHERE id=?", purchased, customer);
+        }
+        if (in.cashback() != null && (old == null || old.cashbackCents() != in.cashback())) {
+            db.write("UPDATE crm_orders SET cashback_cents=? WHERE id=?", in.cashback(), orderId);
+            db.audit(scope.id(), "ORDER_CASHBACK", "order=" + orderId + "; cents=" + in.cashback());
+        }
         if (in.paidOn() != null && in.total() > 0 && (old == null || old.paidOn() == null))
             entry(scope.id(), null, orderId, "RECEIPT", in.total(), in.paidOn(), "商城订单到账");
         if (in.refund() > previousRefund)
             entry(scope.id(), null, orderId, "REFUND", in.refund() - previousRefund, in.refundedOn(), "商城订单退款");
         return new ImportRow(index, in.memberKey(), in.number(), old == null ? "ADDED" : "UPDATED",
-            old == null ? "新增订单" : "更新支付状态和流水");
+            old == null ? "新增订单" : "更新订单记录");
     }
 
     List<CrmWorkspace.CustomerView> importMatches(CrmWorkspace.Match match) {
