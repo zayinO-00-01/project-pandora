@@ -20,6 +20,19 @@ class TaskLifecycleApiClientTest {
             assertEquals("/api/v1/tasks/31/complete",post.path)
         }
     }
+    @Test fun onlyFounderCanReceiveDirectCompletionForOwnTask() {
+        MockWebServer().use { server ->
+            val completed = task.replace("pending_done", "none").replace("doing", "done")
+                .replace("\"progress\":null", "\"progress\":100").replace("\"reviewedBy\":1", "\"reviewedBy\":null")
+            repeat(3) { server.enqueue(MockResponse().setBody(completed)) }
+            server.start()
+            val api = ApiClient(server.url("/").toString())
+            val founder = Session(api.server, "token", 3, "FOUNDER", null, "founder")
+            assertEquals("done", api.requestCompletion(founder, 31).status)
+            assertThrows(ApiException::class.java) { api.requestCompletion(founder.copy(role="STAFF"), 31) }
+            assertThrows(ApiException::class.java) { api.requestCompletion(founder.copy(userId=4), 31) }
+        }
+    }
     @Test fun initialApprovalAndLifecycleAuditStayDistinctAcrossReviewRoutes() {
         MockWebServer().use {server->
             server.enqueue(MockResponse().setBody("[$task]"))

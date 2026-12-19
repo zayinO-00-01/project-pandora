@@ -1,7 +1,6 @@
 package com.projectpandora.api.crm;
 
 import static com.projectpandora.api.crm.CrmStore.*;
-import com.projectpandora.api.notification.NotificationService;
 import com.projectpandora.api.user.Role;
 import com.projectpandora.api.user.UserEntity;
 import java.io.IOException;
@@ -18,12 +17,12 @@ class CrmContracts {
     private static final byte[] PDF_MAGIC = {'%', 'P', 'D', 'F', '-'};
     private final CrmStore db;
     private final CrmAccess access;
-    private final NotificationService notifications;
+    private final ContractSms sms;
 
-    CrmContracts(CrmStore db, CrmAccess access, NotificationService notifications) {
+    CrmContracts(CrmStore db, CrmAccess access, ContractSms sms) {
         this.db = db;
         this.access = access;
-        this.notifications = notifications;
+        this.sms = sms;
     }
 
     record StaffRow(long userId, String jobTitle, String responsibilities) {}
@@ -118,35 +117,32 @@ class CrmContracts {
     }
     @Transactional
     public ReminderResult manualReminders() {
-        db.lock();
         access.requiredPermission(CrmAccess.CONTRACTS);
         return new ReminderResult(sendReminders());
     }
-    @Scheduled(cron = "${pandora.crm.contract-reminders-cron:0 0 8 * * *}", zone = ZONE)
+    @Scheduled(cron = "${pandora.crm.contract-reminders-cron:0 0 9-18 * * *}", zone = ZONE)
     @Transactional
     public void scheduledReminders() {
-        db.lock();
         sendReminders();
     }
+    record Due(long id, LocalDate endOn, String phone) {}
     private int sendReminders() {
-        LocalDate day = today();
-        var recipients = db.rows(Recipient.class, """
-            SELECT u.id FROM crm_permissions p JOIN users u ON p.user_id=u.id
-             WHERE p.permission_code=? AND u.disabled=FALSE AND u.role<>'ADMIN'
-            """, CrmAccess.CONTRACTS);
-        if (recipients.isEmpty()) return 0;
-        var contracts = db.rows(Contract.class, """
-            SELECT id,user_id,title,start_on,end_on,file_name FROM crm_contracts WHERE end_on>=? AND end_on<=?
-            """, day, day.plusDays(30));
-        int sent = 0;
-        for (var contract : contracts) for (var recipient : recipients) {
-            if (db.number("SELECT COUNT(*) FROM crm_contract_reminders WHERE contract_id=? AND end_on=? AND recipient_id=?",
-                contract.id(), contract.endOn(), recipient.id()) > 0) continue;
-            db.write("INSERT INTO crm_contract_reminders (contract_id,end_on,recipient_id) VALUES (?,?,?)",
-                contract.id(), contract.endOn(), recipient.id());
-            notifications.notifyUser(recipient.id(), "contract-reminder", "有员工合同即将到期",
-                "请在 Web「员工与合同」检查待续签合同。", null);
-            sent++;
+        db.number("SELECT id FROM crm_sms_guard WHERE id=1 FOR UPDATE");
+        var day=today();
+        var due=db.rows(Due.class,"""
+            SELECT c.id,c.end_on,u.phone FROM crm_contracts c JOIN users u ON c.user_id=u.id
+            WHERE u.disabled=FALSE AND c.end_on IN (?,?) AND u.phone IS NOT NULL
+            """,day.plusDays(60),day.plusDays(30));
+        int sent=0;
+        for(var row:due) {
+            int days=(int)java.time.temporal.ChronoUnit.DAYS.between(day,row.endOn());
+            if(row.phone().isBlank() || db.number("SELECT COUNT(*) FROM crm_sms_receipts WHERE contract_id=? AND end_on=? AND milestone=?",
+                    row.id(),row.endOn(),days)>0) continue;
+            String key="contract-"+row.id()+"-"+row.endOn()+"-"+days;
+            if(sms.send(key,row.phone(),row.endOn(),days)) {
+                db.write("INSERT INTO crm_sms_receipts(contract_id,end_on,milestone) VALUES (?,?,?)",row.id(),row.endOn(),days);
+                sent++;
+            }
         }
         return sent;
     }

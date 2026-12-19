@@ -19,7 +19,7 @@ import com.projectpandora.app.data.*
     if(editing && profile!=null)EditOwnProfile(profile,state,model) {editing=false}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            SmallBackButton(onClick={model.screen("day")})
+            SmallBackButton(onClick={model.screen("profile")})
             ControlTextButton(onClick={editing=true},enabled=profile!=null && !state.saving && !state.developmentPreview) {Text("编辑")}
         }
         if(state.profileLoading)LinearProgressIndicator(Modifier.fillMaxWidth())

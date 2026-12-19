@@ -53,26 +53,42 @@ object TaskValidation {
 class ApiClient(address: String) {
     val server=ServerAddress.normalize(address)
     private val json=GsonBuilder().serializeNulls().create()
+    internal fun <T> mallRequest(session:Session,path:String,body:Any?,type:Type):T {
+        require(path=="/mall" || path.startsWith("/mall/") || path.startsWith("/mall?"))
+        return request(path,if(body==null) "GET" else "POST",body,session,type)
+    }
     fun businessRecords(session: Session): List<BusinessRecord> = request("/business","GET",null,session,object:TypeToken<List<BusinessRecord>>(){}.type)
     fun createBusinessRecord(session: Session,input: BusinessRecordInput): BusinessRecord = request("/business","POST",input,session,BusinessRecord::class.java)
     fun confirmBusinessRecord(session: Session,record: BusinessRecord): BusinessRecord = request("/business/${record.id}/confirm","POST",mapOf("baseRevision" to record.revision),session,BusinessRecord::class.java)
     private inline fun <reified T> crmList(session: Session, path: String): List<T> =
         request("/crm$path", "GET", null, session, object : TypeToken<List<T>>() {}.type)
     private var customerProfileVerified=false
+    internal var canAssignTier=false
+        private set
     private fun requireCustomerProfileServer(session: Session) {
         if(customerProfileVerified)return
         val capabilities=request<com.google.gson.JsonObject>("/crm/capabilities","GET",null,session,com.google.gson.JsonObject::class.java)
         if((capabilities.get("customerProfileVersion")?.asInt ?: 0)<1)throw ApiException(409,"当前服务器尚未升级完整客户资料接口，请部署配套后端后重试；本次未保存资料。")
+        canAssignTier=session.role=="FOUNDER" || capabilities.getAsJsonArray("permissions")?.any{it.asString=="SHOP_IMPORT"}==true
         customerProfileVerified=true
     }
+    internal fun roster(session:Session):List<RosterEntry> = crmList(session,"/roster")
+    internal fun admission(session:Session,id:Long,kind:String,day:String,level:Int,card:String):Admission =
+        request("/crm/customers/$id/admission?kind=$kind&day=$day&showLevel=$level&cardType=$card","GET",null,session,Admission::class.java)
     internal fun crmMembers(session: Session): List<CrmMember> = crmList(session, "/members")
-    internal fun grantCrmCustomer(session: Session,id: Long,userId: Long,fields: Set<String>,start: String,end: String): String? {
-        requireCustomerProfileServer(session)
-        if(fields.isEmpty()){requestVoid("/crm/customers/$id/grants/$userId","DELETE",session);return null}
-        requestVoid("/crm/customers/$id/viewers/$userId","PUT",session)
-        request<com.google.gson.JsonObject>("/crm/customers/$id/grants","PUT",mapOf("userId" to userId,"fields" to fields,"startsAt" to start,"endsAt" to end),session,com.google.gson.JsonObject::class.java)
-        return null
+    internal fun crmDashboard(session:Session):CrmDashboard = request("/crm/dashboard","GET",null,session,CrmDashboard::class.java)
+    internal fun confirmArrangement(session:Session,id:Long) = requestVoid("/crm/services/$id/confirm","POST",session)
+    internal fun financeGaps(session:Session):List<Long> = crmList(session,"/customers/needing-finance-handler")
+    internal fun assignPlan(session:Session,id:Long,plan:String):CrmOrder =
+        request("/crm/orders/$id/plan","PUT",mapOf("plan" to plan),session,CrmOrder::class.java)
+    internal fun customerAccess(session:Session,id:Long)=CustomerAccess(crmList(session,"/customers/$id/viewers"),
+        crmList(session,"/customers/$id/contact-viewers"),crmList(session,"/customers/$id/grants"))
+    internal fun grantCrmCustomer(session:Session,id:Long,userId:Long,visible:Boolean,contact:Boolean,fields:Set<String>,start:String,end:String) {
+        request<com.google.gson.JsonObject>("/crm/customers/$id/access/$userId","PUT",mapOf("visible" to visible,
+            "fullContact" to contact,"fields" to fields,"startsAt" to start,"endsAt" to end),session,com.google.gson.JsonObject::class.java)
     }
+    internal fun myActivities(session:Session):List<BusinessRecord> =
+        request<List<BusinessRecord>>("/business?mine=true","GET",null,session,object:TypeToken<List<BusinessRecord>>(){}.type).filter {it.kind=="activity"}
     internal fun crmCustomers(session: Session): List<CrmCustomer> = run {requireCustomerProfileServer(session);crmList<CrmCustomer>(session, "/customers").map {it.forDisplay(session.role)}}
     internal fun crmServices(session: Session): List<CrmService> = crmList(session, "/services")
     internal fun crmOrders(session: Session, id: Long): List<CrmOrder> = crmList(session, "/customers/$id/orders")
@@ -90,8 +106,6 @@ class ApiClient(address: String) {
         request("/crm/services/$id/transfer", "POST", mapOf("ownerId" to ownerId, "reason" to reason), session, ActionResult::class.java)
     internal fun crmFollowUp(session: Session, id: Long, text: String): CrmServiceDetail =
         request("/crm/services/$id/notes", "POST", mapOf("text" to text), session, CrmServiceDetail::class.java)
-    internal fun crmLinkTask(session: Session, id: Long, taskId: Long): CrmServiceDetail =
-        request("/crm/services/$id/tasks", "POST", mapOf("taskId" to taskId), session, CrmServiceDetail::class.java)
     internal fun crmCorrect(session: Session, id: Long, customerId: Long, ownerId: Long, actualAt: String, description: String, reason: String): ActionResult =
         request("/crm/services/$id/corrections", "POST",
             mapOf("customerId" to customerId, "ownerId" to ownerId, "actualAt" to actualAt, "description" to description, "reason" to reason),
@@ -215,7 +229,12 @@ class ApiClient(address: String) {
     fun requestCompletion(session: Session,id: Long): DispatchTask {
         require(id>0) {"无效的任务编号"}
         val result: DispatchTask=request("/tasks/$id/complete","POST",emptyMap<String,String>(),session,DispatchTask::class.java)
-        if(result.id!=id || result.reviewStatus!="pending_done" || result.status=="done")
+        val valid = if (session.role == "FOUNDER") {
+            result.status == "done" && result.reviewStatus == "none" && result.progress == 100
+        } else {
+            result.reviewStatus == "pending_done" && result.status != "done"
+        }
+        if (result.id != id || result.createdBy != session.userId || !valid)
             throw ApiException(502,"完成申请响应不一致，请刷新确认")
         return result
     }

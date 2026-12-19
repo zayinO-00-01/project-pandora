@@ -23,6 +23,8 @@ import com.google.gson.Gson
 import com.projectpandora.app.R
 import com.projectpandora.app.data.CrmCustomer
 import com.projectpandora.app.data.Session
+import com.projectpandora.app.data.ApiClient
+import com.projectpandora.app.data.ApiException
 import kotlinx.coroutines.*
 import java.time.LocalDate
 import java.util.UUID
@@ -46,67 +48,136 @@ private val corners=RoundedCornerShape(14.dp)
 @Composable private fun ActionMall(label:String,enabled:Boolean=true,click:()->Unit) {
     Button(click,Modifier.fillMaxWidth(),enabled=enabled,shape=RoundedCornerShape(10.dp),colors=ButtonDefaults.buttonColors(containerColor=clay)) { Text(label) }
 }
-private fun Session.mallKey()="mall-v1-"+UUID.nameUUIDFromBytes(server.toByteArray())+"-$userId"
-
-@Composable internal fun defaultMallAddress(session:Session,id:Long):Delivery? {
+@Composable internal fun defaultMallAddress(session:Session,id:Long):String? {
     if(session.role!="FOUNDER") return null
-    val context=LocalContext.current
-    return remember(session.server,session.userId,id) {
-        context.getSharedPreferences(session.mallKey(),0).getString(id.toString(),null)?.let {
-            Gson().fromJson(it,Wallet::class.java).addresses.firstOrNull()
-        }
+    var address by remember(session,id) { mutableStateOf<String?>("正在读取…") }
+    LaunchedEffect(session,id) {
+        address=try {
+            val first=withContext(Dispatchers.IO) {ApiClient(session.server).mallAddresses(session,id).firstOrNull()}
+            first?.let {it.kind+" · "+it.region+it.street+" ›"} ?: "添加收货地址  ›"
+        } catch(e:CancellationException) {throw e}
+        catch(_:Exception) {"读取失败，点击重试 ›"}
     }
+    return address
 }
 
 @Composable internal fun MallScreen(session:Session,customer:CrmCustomer?=null,direct:Boolean=false,exit:()->Unit) {
+    key(session,customer?.id) { ConnectedMall(session,customer,direct,exit) }
+}
+
+@Composable private fun ConnectedMall(session:Session,customer:CrmCustomer?,direct:Boolean,exit:()->Unit) {
     val context=LocalContext.current
     val founder=session.role=="FOUNDER"
-    val prefs=remember(session.server,session.userId) { context.getSharedPreferences(session.mallKey(),0) }
-    val account=customer?.id?.toString() ?: "personal"
+    val api=remember { ApiClient(session.server) }
+    val scope=rememberCoroutineScope()
     val buyer=customer?.name ?: session.displayName?.ifBlank {null} ?: session.username
     val gson=remember { Gson() }
-    var wallet by remember(prefs,account) { mutableStateOf(prefs.getString(account,null)?.let { gson.fromJson(it,Wallet::class.java).expire() } ?: Wallet()) }
-    fun save(w:Wallet) { prefs.edit().putString(account,gson.toJson(w)).apply(); wallet=w }
-    LaunchedEffect(prefs,account) { while(true) { delay(1000); val fresh=wallet.expire(); if(fresh!=wallet) save(fresh) } }
+    val prefs=remember { context.getSharedPreferences("mall-outbox",0) }
+    val account="${UUID.nameUUIDFromBytes(session.server.toByteArray())}:${session.userId}:${customer?.id ?: "personal"}"
+    var pending by remember {mutableStateOf(prefs.getString(account,null)?.let {gson.fromJson(it,MallWrite::class.java)})}
+    var snapshot by remember {mutableStateOf<MallWallet?>(null)}
+    var exporting by remember {mutableStateOf<List<Sale>?>(null)}
+    var failure by remember {mutableStateOf<String?>(null)}
+    var busy by remember {mutableStateOf(false)}
     var page by remember { mutableStateOf(if(customer!=null && !direct) "收货地址" else "积分商城") }
-    var fromCheckout by remember { mutableStateOf(false) }
+    var addressEntry by remember { mutableStateOf(customer!=null && !direct) }
     var editing by remember { mutableIntStateOf(-1) }
+    fun load(write:MallWrite?=null,destination:String?=null) {
+        if(busy || (write!=null && pending!=null && pending!=write)) return
+        busy=true;failure=null
+        scope.launch {
+            try {
+                if(write?.path=="/orders" || write?.path=="/credits") {
+                    check(withContext(Dispatchers.IO){prefs.edit().putString(account,gson.toJson(write)).commit()})
+                    pending=write
+                }
+                if(destination=="订单导出") {
+                    exporting=withContext(Dispatchers.IO){api.mallExport(session)}
+                } else {
+                    val updated=withContext(Dispatchers.IO){api.mall(session,customer?.id,write)}
+                    snapshot=updated
+                    if(pending!=null && (write==pending || updated.orders.any {it.requestId==pending?.requestId})) {
+                        prefs.edit().remove(account).apply();pending=null
+                    }
+                }
+                if(destination!=null)page=destination
+            } catch(e:CancellationException) {throw e}
+            catch(e:Exception) {
+                if(write!=null && e is ApiException && e.status in listOf(400,403,404,409)) {
+                    if(write==pending){prefs.edit().remove(account).apply();pending=null}
+                    if(e.status==409 && write.path=="/addresses"){editing=-1;page="收货地址"}
+                }
+                failure=if(e is ApiException)e.message else "暂时无法连接商城，请稍后重试"
+            } finally {busy=false}
+        }
+    }
+    LaunchedEffect(Unit) {load()}
+    val wallet=snapshot
+    if(wallet==null) {
+        BackHandler {exit()}
+        Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            SmallBackButton(onClick=exit)
+            if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            failure?.let {Text(it);ActionMall("重试",!busy){load()}}
+        }
+        return
+    }
+    val gifts=wallet.gifts
+    LaunchedEffect(wallet.orders) {
+        while(wallet.frozen>0) {delay(15000);if(!busy && failure==null && page in listOf("积分商城","我的订单","积分明细"))load()}
+    }
+    var fromCheckout by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf("全部") }
     var index by remember { mutableIntStateOf(0) }
     var mixed by remember { mutableStateOf(false) }
     var qty by remember { mutableIntStateOf(1) }
     var method by remember { mutableStateOf("微信支付") }
-    val gift=gifts[index]
+    val gift=gifts.getOrNull(index) ?: gifts.first()
     val physical=gift.category!="商务礼遇"
     val points=(if(mixed) gift.mixed else gift.points)*qty
     val cash=if(mixed) gift.cash*qty else 0
     val address=wallet.addresses.firstOrNull()
-    fun back() { when(page) {
+    val canSubmit=!busy && pending==null
+    fun back() { if(busy)return
+        failure=null
+        when(page) {
         "积分商城" -> exit()
         "确认订单" -> page="商品详情"
         "编辑地址" -> page="收货地址"
-        "收货地址" -> if(fromCheckout) page="确认订单" else if(customer!=null && !direct) exit() else page="积分商城"
+        "收货地址" -> if(fromCheckout) page="确认订单" else if(addressEntry) exit() else page="积分商城"
         else -> page="积分商城"
     } }
     BackHandler { back() }
     val sheet=remember { BitmapFactory.decodeResource(context.resources,R.drawable.mall_goods) }
     val photos=remember(sheet) { val w=sheet.width/3; val h=sheet.height/2
-        gifts.indices.map { Bitmap.createBitmap(sheet,it%3*w,it/3*h,w,h).asImageBitmap() } }
+        (0..5).map { Bitmap.createBitmap(sheet,it%3*w,it/3*h,w,h).asImageBitmap() } }
     Column(Modifier.fillMaxSize().then(windowMotion(page)).padding(horizontal=12.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             SmallBackButton(onClick={back()}); HeadingMall(page); Spacer(Modifier.weight(1f))
-            if(founder && page=="积分商城") TextButton({page="订单导出"}) { Text("导出订单") }
-            if(page=="收货地址" && customer==null) TextButton({fromCheckout=false;page="积分商城"}) {Text("积分商城 ›")}
+            if(page=="积分商城" || page=="我的订单") TextButton({load()},enabled=!busy) {Text("刷新")}
+            if(founder && page=="积分商城") TextButton({load(destination="订单导出")},enabled=!busy) { Text("导出订单") }
+            if(customer==null && page=="收货地址" && !fromCheckout) TextButton({addressEntry=false;page="积分商城"},enabled=!busy) {Text("积分商城 ›")}
         }
-        Text("$buyer · 本机演示，不实际扣款或发货",color=clay,fontSize=12.sp)
+        Text(buyer,color=clay,fontSize=12.sp)
+        if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        failure?.let { message ->
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text(message,Modifier.weight(1f),color=clay)
+                TextButton({load()},enabled=!busy) {Text("重新查询")}
+            }
+        }
+        pending?.takeUnless {busy}?.let { original ->
+            Text("上次提交结果尚未确认，请使用原编号重试。",color=clay)
+            ActionMall("核对并重试"){ load(original,if(original.path=="/orders") "我的订单" else "积分明细") }
+        }
         key(page) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 when(page) {
                     "积分商城" -> {
                         Column(Modifier.fillMaxWidth().background(pine,corners).clickable {page="积分明细"}.padding(18.dp)) {
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("可用积分",color=ivory); Text("明细 ›",color=ivory) }
-                            Text("%,d".format(wallet.available()),fontSize=34.sp,fontWeight=FontWeight.Bold,color=ivory)
-                            Text("待入账 ${wallet.earned(false)}     冻结 ${wallet.frozen()}     累计 ${wallet.earned(true)}",color=ivory,fontSize=13.sp)
+                            Text("%,d".format(wallet.available),fontSize=34.sp,fontWeight=FontWeight.Bold,color=ivory)
+                            Text("冻结 ${wallet.frozen}     累计 ${wallet.earned}",color=ivory,fontSize=13.sp)
                         }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
                             listOf("积分明细","收货地址","我的订单").forEach { dest -> TextButton({fromCheckout=false;page=dest}) { Text(dest) } }
@@ -116,10 +187,11 @@ private fun Session.mallKey()="mall-v1-"+UUID.nameUUIDFromBytes(server.toByteArr
                             Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                                 pair.forEach { i -> val g=gifts[i]
                                     Column(Modifier.weight(1f).background(ivory,corners).clickable {index=i;qty=1;mixed=false;page="商品详情"}.padding(9.dp)) {
-                                        Image(photos[i],g.name,Modifier.fillMaxWidth().aspectRatio(1f))
+                                        Image(photos[g.id-1],g.name,Modifier.fillMaxWidth().aspectRatio(1f))
                                         Text(g.name,fontWeight=FontWeight.Bold)
                                         Text("${g.points} 积分",color=clay,fontWeight=FontWeight.Bold)
-                                        Text("或 ${g.mixed} 分 + ¥${g.cash}",fontSize=12.sp,color=pine)
+                                        Text("库存 ${g.stock}",fontSize=12.sp,color=pine)
+                                        if(wallet.demo) Text("或 ${g.mixed} 分 + ¥${g.cash}",fontSize=12.sp,color=pine)
                                     }
                                 }; if(pair.size==1) Spacer(Modifier.weight(1f))
                             }
@@ -128,17 +200,17 @@ private fun Session.mallKey()="mall-v1-"+UUID.nameUUIDFromBytes(server.toByteArr
                     "商品详情", "确认订单" -> {
                         val checkout=page=="确认订单"
                         Panel {
-                            Image(photos[index],gift.name,Modifier.height(if(checkout) 96.dp else 205.dp).align(Alignment.CenterHorizontally))
+                            Image(photos[gift.id-1],gift.name,Modifier.height(if(checkout) 96.dp else 205.dp).align(Alignment.CenterHorizontally))
                             HeadingMall(gift.name+if(checkout) " × $qty" else "")
-                            Text("参考价 ¥${gift.price} / 件   ·   可用 ${wallet.available()} 积分")
+                            Text("参考价 ¥${gift.price} / 件   ·   可用 ${wallet.available} 积分")
                             if(!checkout) {
-                                listOf("全积分兑换    ${gift.points} 积分","积分优惠购    ${gift.mixed} 积分 + ¥${gift.cash}").forEachIndexed { i,text ->
+                                listOf("全积分兑换    ${gift.points} 积分","积分优惠购    ${gift.mixed} 积分 + ¥${gift.cash}").take(if(wallet.demo)2 else 1).forEachIndexed { i,text ->
                                     Row(Modifier.fillMaxWidth().clickable {mixed=i==1},verticalAlignment=Alignment.CenterVertically) {
                                         RadioButton(mixed==(i==1),{mixed=i==1}); Text(text,fontSize=14.sp)
                                     }
                                 }
                                 Row(verticalAlignment=Alignment.CenterVertically) {
-                                    Text("数量"); TextButton({qty--},enabled=qty>1){Text("−")}; Text("$qty"); TextButton({qty++},enabled=qty<9){Text("＋")}
+                                    Text("数量"); TextButton({qty--},enabled=qty>1){Text("−")}; Text("$qty"); TextButton({qty++},enabled=qty<minOf(9,gift.stock)){Text("＋")}
                                 }
                             }
                         }
@@ -150,11 +222,11 @@ private fun Session.mallKey()="mall-v1-"+UUID.nameUUIDFromBytes(server.toByteArr
                             if(mixed) { Strip(listOf("微信支付","支付宝"),method){method=it};Text("提交后冻结积分，15 分钟内未支付自动释放。") }
                         }
                         Text("合计 $points 积分"+if(mixed) " + ¥$cash" else "",color=clay,fontWeight=FontWeight.Bold)
-                        val lack=points-wallet.available()
-                        ActionMall(when {lack>0 -> "还差 $lack 积分"; !checkout -> "立即兑换"; mixed -> "提交模拟订单"; else -> "确认积分兑换"},lack<=0 && (!checkout || !physical || address!=null)) {
+                        val lack=points-wallet.available
+                        ActionMall(when {gift.stock<qty -> "库存不足"; lack>0 -> "还差 $lack 积分"; !checkout -> "立即兑换"; mixed -> "提交订单"; else -> "确认积分兑换"},!busy && pending==null && qty<=gift.stock && lack<=0 && (!checkout || !physical || address!=null)) {
                             if(!checkout) page="确认订单" else {
-                                save(wallet.place(Sale(buyer,gift.name,qty,gift.price*qty,cash,points,if(physical) address else null,if(mixed) method else "积分兑换")))
-                                page="我的订单"
+                                load(MallWrite("/orders",productId=gift.id,count=qty,method=if(mixed) method else "积分兑换",
+                                    delivery=if(physical) address else null),"我的订单")
                             }
                         }
                     }
@@ -165,12 +237,12 @@ private fun Session.mallKey()="mall-v1-"+UUID.nameUUIDFromBytes(server.toByteArr
                             HeadingMall(a.kind+if(i==0) " · 默认" else "")
                             Text("${a.name}   ${a.phone}\n${a.region}${a.street}")
                             Row {
-                                TextButton({ save(wallet.copy(addresses=listOf(a)+(wallet.addresses-a)));if(fromCheckout) back() }) { Text(if(fromCheckout) "选用" else "设为默认") }
-                                TextButton({editing=i;page="编辑地址"}) {Text("编辑")}
-                                TextButton({save(wallet.copy(addresses=wallet.addresses-a))}) {Text("删除",color=clay)}
+                                TextButton({ load(MallWrite("/addresses",addresses=listOf(a)+(wallet.addresses-a),revision=wallet.revision),if(fromCheckout) "确认订单" else "收货地址") },enabled=canSubmit) { Text(if(fromCheckout) "选用" else "设为默认") }
+                                TextButton({editing=i;page="编辑地址"},enabled=canSubmit) {Text("编辑")}
+                                TextButton({load(MallWrite("/addresses",addresses=wallet.addresses-a,revision=wallet.revision))},enabled=canSubmit) {Text("删除",color=clay)}
                             }
                         } }
-                        ActionMall("＋ 添加地址"){editing=-1;page="编辑地址"}
+                        ActionMall("＋ 添加地址",canSubmit && wallet.addresses.size<20){editing=-1;page="编辑地址"}
                     }
                     "编辑地址" -> {
                         val old=wallet.addresses.getOrNull(editing)
@@ -184,28 +256,29 @@ private fun Session.mallKey()="mall-v1-"+UUID.nameUUIDFromBytes(server.toByteArr
                         OutlinedTextField(phone,{phone=it.filter(Char::isDigit).take(11)},Modifier.fillMaxWidth(),label={Text("11 位手机号")},singleLine=true)
                         OutlinedTextField(region,{region=it.take(80)},Modifier.fillMaxWidth(),label={Text("省 / 市 / 区县")},singleLine=true)
                         OutlinedTextField(street,{street=it.take(160)},Modifier.fillMaxWidth(),label={Text("街道、楼栋及门牌号")})
-                        ActionMall("保存为默认地址",name.isNotBlank() && phone.matches(Regex("1[3-9][0-9]{9}")) && region.isNotBlank() && street.isNotBlank()) {
+                        ActionMall("保存为默认地址",canSubmit && name.isNotBlank() && phone.matches(Regex("1[3-9][0-9]{9}")) && region.isNotBlank() && street.isNotBlank()) {
                             val a=Delivery(kind,name.trim(),phone,region.trim(),street.trim())
-                            save(wallet.copy(addresses=listOf(a)+wallet.addresses.filter { it!=old && it!=a }))
-                            page=if(fromCheckout) "确认订单" else "收货地址"
+                            load(MallWrite("/addresses",addresses=listOf(a)+wallet.addresses.filter {it!=old && it!=a},revision=wallet.revision),
+                                if(fromCheckout) "确认订单" else "收货地址")
                         }
                     }
                     "积分明细" -> {
-                        HeadingMall("可用 ${wallet.available()} 分 · 冻结 ${wallet.frozen()} 分")
-                        Text("每笔合作实收满 10 元积 1 分，零头不累计。商城兑换不重复积分，退款退回原积分。")
-                        var amount by remember { mutableStateOf("") }
-                        OutlinedTextField(amount,{amount=it.filter(Char::isDigit).take(7)},Modifier.fillMaxWidth(),label={Text("模拟合作金额（整元）")},singleLine=true)
-                        val yuan=amount.toIntOrNull() ?: 0
-                        ActionMall("模拟合作结算  +${yuan/10} 分",yuan>=10) {
-                            save(wallet.copy(credits=listOf(Credit("合作结算 · ${LocalDate.now()}",yuan,true))+wallet.credits));amount=""
+                        HeadingMall("可用 ${wallet.available} 分 · 冻结 ${wallet.frozen} 分")
+                        Text("商城兑换不重复积分，取消或超时释放冻结积分，退款退回原积分。")
+                        if(founder && wallet.demo) {
+                            var amount by remember(wallet.earned) { mutableStateOf("") }
+                            OutlinedTextField(amount,{amount=it.filter(Char::isDigit).take(7)},Modifier.fillMaxWidth(),label={Text("合作金额（每满 10 元积 1 分）")},singleLine=true)
+                            val yuan=amount.toIntOrNull() ?: 0
+                            ActionMall("合作结算  +${yuan/10} 分",yuan>=10 && !busy && pending==null) {
+                                load(MallWrite("/credits",yuan=yuan))
+                            }
                         }
-                        wallet.credits.forEachIndexed { i,c -> Panel {
-                            Text("${c.title}   ¥${c.amount}")
-                            Text(if(c.settled) "+${c.amount/10} 积分" else "待入账 ${c.amount/10} 积分",color=pine)
-                            if(!c.settled) TextButton({save(wallet.copy(credits=wallet.credits.mapIndexed { j,v -> if(i==j) v.copy(settled=true) else v }))}) { Text("模拟确认到账") }
+                        if(wallet.ledger.isEmpty()) Text("暂无积分变动")
+                        wallet.ledger.forEach { item -> Panel {
+                            Text(item.title+if(item.yuan>0) "  ¥${item.yuan}" else "")
+                            Text(item.createdAt.replace('T',' '),fontSize=12.sp)
+                            Text("可用 %+d 分    冻结 %+d 分".format(item.delta,item.held),color=pine)
                         } }
-                        wallet.orders.forEach { s -> Text(s.gift+" · "+s.state+"   "+when(s.state){
-                            "已完成" -> "−${s.points} 分"; "待支付" -> "冻结 ${s.points} 分"; "已退款" -> "退回 ${s.points} 分"; else -> "释放 ${s.points} 分" }) }
                     }
                     "我的订单" -> {
                         if(wallet.orders.isEmpty()) Text("暂无订单")
@@ -215,17 +288,16 @@ private fun Session.mallKey()="mall-v1-"+UUID.nameUUIDFromBytes(server.toByteArr
                             Text(s.time.replace('T',' ')+"\n"+s.id,fontSize=12.sp)
                             s.delivery?.let {Text("${it.name}   ${it.phone}\n${it.region}${it.street}")}
                             if(s.state=="待支付") {
-                                ActionMall("模拟${s.method} ¥${s.cash}"){save(wallet.update(s.id,"已完成"))}
-                                TextButton({save(wallet.update(s.id,"已取消"))}) { Text("取消订单并释放积分") }
+                                if(wallet.demo) ActionMall("确认订单 · ${s.method} ¥${s.cash}",canSubmit){load(MallWrite("/orders/${s.id}/pay"))}
+                                TextButton({load(MallWrite("/orders/${s.id}/cancel"))},enabled=canSubmit) { Text("取消订单并释放积分") }
                             } else if(s.state=="已完成") {
-                                if(s.delivery==null) repeat(s.count){Text("演示券码  ${s.id.takeLast(10)}-${it+1}",color=pine)}
-                                TextButton({save(wallet.update(s.id,"已退款"))}) {Text("模拟全额退款并退回积分")}
+                                if(s.delivery==null) repeat(s.count){Text("兑换码  ${s.id.takeLast(10)}-${it+1}",color=pine)}
+                                if(wallet.demo) TextButton({load(MallWrite("/orders/${s.id}/refund"))},enabled=canSubmit) {Text("全额退款并退回积分")}
                             }
                         } }
                     }
                     "订单导出" -> if(founder) {
-                        val sales=remember(prefs,wallet) { prefs.all.values.filterIsInstance<String>().flatMap { gson.fromJson(it,Wallet::class.java).expire().orders }.sortedByDescending { it.time } }
-                        ExportPanel(sales,founder)
+                        ExportPanel(exporting.orEmpty(),founder)
                     }
                 }
             }
@@ -251,13 +323,13 @@ private fun Session.mallKey()="mall-v1-"+UUID.nameUUIDFromBytes(server.toByteArr
         }
     }
     Panel {
-        HeadingMall("本机订单 · ${filtered.size} 笔")
-        Text("仅含当前账号在本机创建的个人及客户演示订单。包含收货信息，不含身份证号。")
+        HeadingMall("商城订单 · ${filtered.size} 笔")
+        Text("仅含当前账号创建的个人及客户订单。包含收货信息，不含身份证号。")
         Strip(listOf("全部日期","近7天","近30天"),period){period=it}
         Strip(listOf("全部","待支付","已完成","已取消","已超时","已退款"),status){status=it}
         Strip(listOf("全部支付","已支付","未支付","已退款"),payment){payment=it}
         Text("订单模板 · ${orderColumns.size} 列\n"+orderColumns.joinToString("、"),fontSize=12.sp)
         Text("附表 · 积分支付明细，含冻结、抵扣和退款记录")
-        ActionMall("导出 Excel",founder && filtered.isNotEmpty()) {launcher.launch("商城演示订单-${LocalDate.now()}.xlsx")}
+        ActionMall("导出 Excel",founder && filtered.isNotEmpty()) {launcher.launch("商城订单-${LocalDate.now()}.xlsx")}
     }
 }

@@ -78,12 +78,12 @@ import com.projectpandora.app.data.*
         LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(top=4.dp,bottom=12.dp)) {
             state.workspaceError?.let {item {Hint(it,true)}}
             item {Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                OverviewTile("事件纪",if(companyExamples)"组织重点 · 示例" else "组织重点",company.size,Modifier.weight(1f),onOpen={selectedCompanyId=null;selectedPanel="公司十大事"}) {
+                OverviewTile("事件纪",if(companyExamples)"组织重点 · 模板" else "组织重点",company.size,Modifier.weight(1f),onOpen={selectedCompanyId=null;selectedPanel="公司十大事"}) {
                     if(state.loading)LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(state.panelError!=null)Text("读取失败，请刷新",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
                     if(company.isEmpty()) {
                         OverviewEmpty("尚未发布重点事项")
-                        if(BuildConfig.DEBUG && !state.loading)ControlTextButton(onClick={showCompanyExamples=true},contentPadding=PaddingValues(0.dp)) {Text("查看示例",style=MaterialTheme.typography.labelSmall)}
+                        if(BuildConfig.DEBUG && !state.loading)ControlTextButton(onClick={showCompanyExamples=true},contentPadding=PaddingValues(0.dp)) {Text("查看模板",style=MaterialTheme.typography.labelSmall)}
                     }
                     company.take(2).forEachIndexed {index,entry->CompanyDepthCard(entry,index,compact=true,centerTitle=true) {selectedCompanyId=entry.id;selectedPanel="公司十大事"}}
                 }
@@ -95,7 +95,6 @@ import com.projectpandora.app.data.*
                     }
                 }
             }}
-            if(state.developmentPreview)item {BusinessHomeReminders()}
             item {DailyTodos(state)}
         }
     }

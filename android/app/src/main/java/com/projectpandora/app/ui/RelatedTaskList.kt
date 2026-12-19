@@ -29,7 +29,7 @@ import com.projectpandora.app.data.*
     }
     var showExample by remember(me.server,me.userId){mutableStateOf(false)}
     val example=roleTaskExample(me.role)
-    if(showExample)AlertDialog(onDismissRequest={showExample=false},title={Text("岗位业务示例 · 尚未创建")},text={Column{Text(example.first);Spacer(Modifier.height(12.dp));Text(example.second);Text("仅作为填写参考，确认创建后才会成为真实任务。")}},confirmButton={TextButton(onClick={showExample=false;model.openTaskExample(example.first,example.second)},enabled=!state.saving){Text("使用此示例填写")}},dismissButton={TextButton(onClick={showExample=false}){Text("关闭")}})
+    if(showExample)AlertDialog(onDismissRequest={showExample=false},title={Text("岗位任务模板")},text={Column{Text(example.first);Spacer(Modifier.height(12.dp));Text(example.second);Text("可在创建前修改任务内容。")}},confirmButton={TextButton(onClick={showExample=false;model.openTaskExample(example.first,example.second)},enabled=!state.saving){Text("使用模板")}},dismissButton={TextButton(onClick={showExample=false}){Text("关闭")}})
     val selectedLabel=state.taskLabelFilter
     val tasks=relatedTasks(state.tasks,me.userId).filter {
         (selectedLabel==null || contentTags(state,"task",it.id,it.label).any {label->label.id==selectedLabel.id}) &&
@@ -43,7 +43,7 @@ import com.projectpandora.app.data.*
         }
         Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             Text("与我相关的任务",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f).inkReadingSurface())
-            TextButton(onClick={showExample=true},enabled=!state.saving,contentPadding=PaddingValues(0.dp)){Text("岗位业务示例")}
+            TextButton(onClick={showExample=true},enabled=!state.saving,contentPadding=PaddingValues(0.dp)){Text("岗位任务模板")}
         }
         OutlinedTextField(query,{query=it},singleLine=true,label={Text("搜索任务或责任人")},modifier=Modifier.fillMaxWidth(),colors=inkFieldColors())
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {

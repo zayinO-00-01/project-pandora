@@ -62,6 +62,22 @@ class TaskReviewTests {
             .andExpect(status().is(expected));
     }
 
+    @Test void founderCompletesOwnStartedTaskWithoutAnApproval() throws Exception {
+        var founder = login("founder");
+        var staff = login("staff");
+        long id = create(founder, staff.get("userId").asLong(), "创始人派发的任务").get("id").asLong();
+        String path = "/api/v1/tasks/" + id + "/complete";
+        mvc.perform(post(path).header("Authorization", token(founder))).andExpect(status().isConflict());
+        TaskPolicyTestSupport.start(tasks, id);
+        mvc.perform(post(path).header("Authorization", token(staff))).andExpect(status().isForbidden());
+        mvc.perform(post(path).header("Authorization", token(founder))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("done")).andExpect(jsonPath("$.progress").value(100))
+            .andExpect(jsonPath("$.reviewStatus").value("none")).andExpect(jsonPath("$.lifecycleReviewedAt").isNotEmpty());
+        mvc.perform(get("/api/v1/tasks/" + id).header("Authorization", token(staff))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.milestones[0].description").value("创始人直接完成任务"));
+        mvc.perform(post(path).header("Authorization", token(founder))).andExpect(status().isConflict());
+    }
+
     @Test void onlyCreatorAfterStartCanRequestCompletionAndOnlyTheirManagerApproves() throws Exception {
         var team=login("team_lead");var staff=login("staff");var leader=login("leader");
         long id=create(team,staff.get("userId").asLong(),"验收任务").get("id").asLong();

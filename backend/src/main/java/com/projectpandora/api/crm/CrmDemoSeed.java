@@ -5,10 +5,6 @@ import static java.nio.charset.StandardCharsets.US_ASCII;
 
 import com.projectpandora.api.business.BusinessController;
 import com.projectpandora.api.security.UserPrincipal;
-import com.projectpandora.api.task.CreateTaskRequest;
-import com.projectpandora.api.task.ReviewRequest;
-import com.projectpandora.api.task.TaskApprovalRequest;
-import com.projectpandora.api.task.TaskService;
 import com.projectpandora.api.user.Role;
 import com.projectpandora.api.user.UserEntity;
 import com.projectpandora.api.user.UserRepository;
@@ -31,7 +27,6 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class CrmDemoSeed {
     private static final String SOURCE = "pandora-phase2-demo";
-    private static final String PREFIX = "【二期演示】";
     private static final List<String> PEOPLE = List.of("林初夏", "陈知远", "顾星遥", "苏青禾", "许文溪", "周见山",
         "程以安", "江乐言", "秦向晚", "何念秋", "唐予宁", "罗听澜");
     private static final List<String> COMPANIES = List.of("栖云设计社", "折光文化工作室", "松间研学中心",
@@ -45,7 +40,6 @@ public class CrmDemoSeed {
     private static final List<String> PRODUCTS = List.of("MEMBERSHIP", "ANNUAL_CARD", "GENERAL");
 
     private static final String RECEPTION_SOURCE = "pandora-reception-examples-v1";
-    private final TaskService tasks;
     private final CrmStore db;
     private final UserRepository users;
     private final CrmAccess access;
@@ -53,10 +47,10 @@ public class CrmDemoSeed {
     private final CrmCommerce commerce;
     private final CrmContracts contracts;
     private final BusinessController business;
+    private final MallService mall;
 
-    CrmDemoSeed(TaskService tasks, CrmStore db, UserRepository users, CrmAccess access, CrmWorkspace work,
-                CrmCommerce commerce, CrmContracts contracts, BusinessController business) {
-        this.tasks = tasks;
+    CrmDemoSeed(CrmStore db, UserRepository users, CrmAccess access, CrmWorkspace work,
+                CrmCommerce commerce, CrmContracts contracts, BusinessController business, MallService mall) {
         this.db = db;
         this.users = users;
         this.access = access;
@@ -64,6 +58,7 @@ public class CrmDemoSeed {
         this.commerce = commerce;
         this.contracts = contracts;
         this.business = business;
+        this.mall = mall;
     }
 
     public record Accounts(String admin, String operations, String finance, String hr) {
@@ -85,6 +80,11 @@ public class CrmDemoSeed {
 
     @Transactional
     public String load(Accounts input, boolean examples) {
+        return load(input,examples,false);
+    }
+    private static final String BENEFITS="pandora-entitlements-v1";
+    @Transactional
+    public String load(Accounts input, boolean examples, boolean benefits) {
         db.lock();
         var admin = account(input.admin(), true);
         var ops = account(input.operations(), false);
@@ -94,17 +94,90 @@ public class CrmDemoSeed {
         if (staff.stream().map(UserEntity::getId).distinct().count() != staff.size())
             throw new IllegalArgumentException("运营、财务和行政须使用三个不同账号");
         boolean seeded = imported(SOURCE);
-        if (seeded && (!examples || imported(RECEPTION_SOURCE)))
-            return "二期演示数据已导入，本次新增 0 条。";
+        if (seeded && (!examples || imported(RECEPTION_SOURCE)) && (!benefits || imported(BENEFITS)))
+            return "业务数据已导入，本次新增 0 条。";
         var founders = users.findAll().stream().filter(u -> !u.isDisabled() && u.getRole() == Role.FOUNDER).toList();
         if (founders.size() != 1) throw new IllegalArgumentException("导入演示数据需要一个启用的创始人账号");
         var founder = founders.get(0);
 
         String result = seeded ? "基础演示数据已存在。" : loadBase(admin, founder, ops, finance, hr, staff);
-        if (!examples) return result;
-        receptionExamples(founder, staff);
-        db.audit(admin.getId(), "DEMO_DATA", RECEPTION_SOURCE);
-        return result + " 新增 60 条接待活动、120 条关联任务。";
+        if (examples && !imported(RECEPTION_SOURCE)) {
+            receptionExamples(founder, staff);
+            db.audit(admin.getId(), "DEMO_DATA", RECEPTION_SOURCE);
+            result+=" 新增 60 条接待活动及多人服务记录。";
+        }
+        if (benefits && !imported(BENEFITS)) {
+            entitlementExamples(founder,staff);
+            db.audit(admin.getId(),"DEMO_DATA",BENEFITS);
+            result+=" 新增会员、年卡、核销、服务跟进、独立活动与积分商城样例。";
+        }
+        return result;
+    }
+
+    private void entitlementExamples(UserEntity founder,List<UserEntity> staff) {
+        var ops=staff.get(0);
+        var day=today();
+        // Mark only the known sample orders. Never infer a plan from a real product title.
+        for(int i=1;i<=12;i++) {
+            for(String prefix:List.of("order-","card-")) {
+                var ids=db.values(Long.class,"""
+                    SELECT id FROM crm_orders WHERE source_code=? AND external_number=? AND product='MEMBERSHIP'
+                    AND membership_plan IS NULL AND paid_on IS NOT NULL AND refunded_cents<total_cents
+                    """,SOURCE,prefix+i);
+                String code=i%2==0?"PREMIUM":"JOY";
+                for(long id:ids) as(founder,()->commerce.assignPlan(id,code));
+            }
+        }
+        var csv=new StringBuilder(String.join(",",CrmCsv.HEADER)).append('\n');
+        for(int i=0;i<9;i++) {
+            boolean card=i>=5, expired=i==2 || i==6, refunded=i==4 || i==8;
+            String price=card?"600":i==1?"499":"299";
+            var paid=day.minusDays(expired?410:45);
+            csv.append(String.join(",",SOURCE,"member-"+(i+1),"benefit-"+i,card?"ANNUAL_CARD":"MEMBERSHIP",
+                refunded?"REFUNDED":"PAID",price,refunded?price:"0",paid.toString(),refunded?day.minusDays(2).toString():"",
+                PEOPLE.get(i),phone(i),ops.getId().toString())).append('\n');
+        }
+        var batch=as(ops,()->commerce.importOrders(new CrmCommerce.ImportInput(csv.toString(),Map.of(),true)));
+        if(!batch.committed() || batch.rows().stream().anyMatch(r->!r.result().equals("ADDED")))
+            throw new IllegalStateException("会员样例与现有数据冲突，请核对演示账号与客户权限");
+        for(int i=0;i<9;i++) {
+            long customer=db.number("SELECT customer_id FROM crm_shop_members WHERE source_code=? AND member_number=?",SOURCE,"member-"+(i+1));
+            long id=db.number("SELECT id FROM crm_orders WHERE source_code=? AND external_number=?",SOURCE,"benefit-"+i);
+            if(i<4) {
+                String code=i==1?"PREMIUM":"JOY";
+                as(founder,()->commerce.assignPlan(id,code));
+            }
+            int uses=switch(i){case 0,1,5->1;case 3->3;case 7->6;default->0;};
+            var scene=SCENARIOS.get(i>=5?3:i==1?0:2);
+            for(int n=0;n<uses;n++) {
+                long sid=service(ops,staff.get(1),customer,scene,day.minusDays(n+2),"COMPLETED");
+                as(ops,()->commerce.useCard(id,sid));
+            }
+            if(i==0 || i==1 || i==5) {
+                service(ops,staff.get(1),customer,scene,day.minusDays(1),"COMPLETED");
+                long sid=service(ops,staff.get(2),customer,scene,day.plusDays(i+1),"PENDING");
+                if(i==1) as(ops,()->{work.confirmArrangement(sid);return null;});
+            }
+        }
+        // One new account with an outstanding receivable, without changing any existing finance grant.
+        long handoffCustomer=as(founder,()->work.saveCustomer(null,new CrmWorkspace.CustomerInput("COMPANY",
+            "云桥艺术中心","叶知遥",phone(19),"云桥艺术中心","女","活动总监",null,"events@example.org","ACTIVE",null,null)).id());
+        grantViewers(founder,handoffCustomer,ops);
+        long handoff=service(founder,ops,handoffCustomer,SCENARIOS.get(0),day.plusDays(4),"PENDING");
+        db.write("UPDATE crm_services SET handover_required=TRUE,receivable_cents=128000 WHERE id=?",handoff);
+        db.audit(founder.getId(),"DEMO_HANDOVER","service="+handoff);
+        as(founder,()->business.create(new BusinessController.Input(BENEFITS+"-activity","activity","会员体验日复盘",
+            "运营交流","整理沙龙反馈、观演到场和下一轮回访安排。",day,staff.stream().map(UserEntity::getId).collect(java.util.stream.Collectors.toSet()))));
+        var people=new ArrayList<>(staff);people.add(founder);
+        for(var person:people) as(person,()->{
+            if(!mall.wallet(null).demo()) throw new IllegalStateException("积分样例限演示服务器使用");
+            var address=new MallService.Delivery("公司","接待组","13900000000","北京市海淀区","文化中心一楼前台");
+            mall.place(null,new MallService.Checkout(UUID.randomUUID(),1,1,"积分兑换",address));
+            var other=mall.place(null,new MallService.Checkout(UUID.randomUUID(),3,1,"微信支付",address));
+            var path=other.orders().get(0).id();
+            mall.change(null,path,"pay");
+            return mall.change(null,path,"refund");
+        });
     }
 
     private boolean imported(String source) {
@@ -135,7 +208,7 @@ public class CrmDemoSeed {
             if (i < 6) {
                 long order = db.number("SELECT id FROM crm_orders WHERE source_code=? AND external_number=?", SOURCE, "card-" + (i + 1));
                 var used = as(actor, () -> commerce.useCard(order, show));
-                if (i == 0) as(ops, () -> commerce.reverse(order, used.uses().get(0).id(), "演示撤销：核对后发现实际由同行人使用"));
+                if (i == 0) as(ops, () -> commerce.reverse(order, used.uses().get(0).id(), "核对后发现实际由同行人使用"));
             }
             var next = SCENARIOS.get(i % SCENARIOS.size());
             service(actor, staff.get((i + 2) % 3), customer, next, day.plusDays(2 + i), "PENDING");
@@ -143,7 +216,7 @@ public class CrmDemoSeed {
         for (int i = 0; i < COMPANIES.size(); i++) {
             var actor = staff.get(i % 3);
             var partner = staff.get((i + 1) % 3);
-            String name = PREFIX + COMPANIES.get(i);
+            String name = COMPANIES.get(i);
             String contact = PEOPLE.get(i);
             String phone = phone(PEOPLE.size() + i);
             long customer = as(founder, () -> work.saveCustomer(null,
@@ -157,11 +230,8 @@ public class CrmDemoSeed {
                 i == 1 ? day.minusDays(2) : day.plusDays(i + 2), i == 1 ? "CANCELLED" : "PENDING");
             if (i == 0) {
                 as(ops, () -> {
-                    work.transfer(next, new CrmWorkspace.Transfer(partner.getId(), "演示交接：由下一班接待同事确认活动安排"));
-                    db.values(Long.class, """
-                        SELECT id FROM dispatch_tasks WHERE deleted_at IS NULL AND approval_status='approved'
-                          AND (created_by=? OR assignee_id=?) ORDER BY id DESC LIMIT 1
-                        """, ops.getId(), ops.getId()).stream().findFirst().ifPresent(taskId -> work.linkTask(done, taskId));
+                    work.transfer(next, new CrmWorkspace.Transfer(partner.getId(), "由下一班接待同事确认活动安排"));
+
                     return null;
                 });
             }
@@ -177,13 +247,13 @@ public class CrmDemoSeed {
                 var date = day.plusDays(j == 0 ? -3 - i : 2L * j + i);
                 String requestId = SOURCE + "-activity-" + i + "-" + j;
                 as(actor, () -> business.create(new BusinessController.Input(requestId, "activity",
-                    PREFIX + scenario.title() + "·" + (date.getMonthValue() + "月" + date.getDayOfMonth() + "日"),
+                    scenario.title() + "·" + (date.getMonthValue() + "月" + date.getDayOfMonth() + "日"),
                     "业务活动", scenario.details(), date)));
             }
         }
         seedStaff(staff, hr, day);
         db.audit(admin.getId(), "DEMO_DATA", SOURCE);
-        return "已导入二期演示数据：18 个客户、36 条服务、24 笔订单、9 条独立活动和 3 份合同。";
+        return "已导入业务数据：18 个客户、36 条服务、24 笔订单、9 条独立活动和 3 份合同。";
     }
 
     private record Plan(String prepare, String followUp, String evidence, int hour) {}
@@ -201,7 +271,6 @@ public class CrmDemoSeed {
         for (int i = 0; i < 60; i++) {
             var actor = staff.get(i % staff.size());
             var partner = staff.get((i + 1) % staff.size());
-            var manager = users.findById(Objects.requireNonNull(actor.getManagerId(), "演示员工须有直属上级")).orElseThrow();
             int index = i % PEOPLE.size();
             long customer = db.number("SELECT customer_id FROM crm_shop_members WHERE source_code=? AND member_number=?",
                 SOURCE, "member-" + (index + 1));
@@ -214,30 +283,15 @@ public class CrmDemoSeed {
             var at = date.atTime(plan.hour(), (index % 3) * 15);
             String subject = PEOPLE.get(index) + " · " + scene.title();
             long serviceId = as(actor, () -> work.saveService(null, new CrmWorkspace.ServiceInput(customer,
-                scene.kind(), at, PREFIX + subject + "。 " + scene.details(), Set.of(partner.getId()))).service().id());
+                scene.kind(), at, subject + "。 " + scene.details(), Set.of(partner.getId()))).service().id());
             if (completed || cancelled) {
                 as(actor, () -> work.status(serviceId, new CrmWorkspace.ChangeStatus(
                     completed ? "COMPLETED" : "CANCELLED", completed ? at : null)));
             }
-            var start = date.minusDays(2).atStartOfDay(zone).toInstant();
-            var due = (date.isBefore(day) ? day : date).plusDays(1).atTime(18,0).atZone(zone).toInstant();
-            var preparation = cancelled ? "释放预留资源" : plan.prepare();
-            long prep = as(actor, () -> tasks.create(new CreateTaskRequest(PREFIX + preparation + " · " + subject,
-                cancelled ? "逐项取消场地及接待预订，记录退款进度。" : scene.details() + "请提交" + plan.evidence() + "。", "high", actor.getId(), due, null, start, null, null))).id();
-            as(manager, () -> tasks.review(prep, new TaskApprovalRequest("approved", "接待计划已确认")));
-            if (completed || batch == 4 || batch == 5) {
-                as(actor, () -> tasks.requestCompletion(prep));
-                if (completed) as(manager, () -> tasks.approve(prep, new ReviewRequest("已核对" + plan.evidence() + "。")));
-                if (batch == 5) as(manager, () -> tasks.reject(prep, new ReviewRequest("请补充" + plan.evidence() + "。")));
+            if (!cancelled) {
+                as(actor, () -> work.addNote(serviceId, plan.prepare()));
+                as(partner, () -> work.addNote(serviceId, scene.details()));
             }
-            var follow = cancelled ? "确认改约意向" : plan.followUp();
-            long followId = as(founder, () -> tasks.create(new CreateTaskRequest(PREFIX + follow + " · " + subject,
-                cancelled ? "客户已取消，联系对方确认两个可选日期，未确认前不要重新预订。" :
-                "与接待同事复核现场情况，提交" + plan.evidence() + "，注明遗留事项及跟进人。",
-                completed ? "high" : "normal", actor.getId(), due.plusSeconds(86400), null,
-                at.atZone(zone).toInstant(), null, null))).id();
-            as(actor, () -> work.linkTask(serviceId, prep));
-            as(actor, () -> work.linkTask(serviceId, followId));
         }
     }
 
@@ -280,7 +334,7 @@ public class CrmDemoSeed {
         for (int i = 0; i < PEOPLE.size(); i++) {
             String member = "member-" + (i + 1);
             String owner = staff.get(i % 3).getId().toString();
-            String name = PREFIX + PEOPLE.get(i);
+            String name = PEOPLE.get(i);
             int amount = 199 + 30 * i;
             int state = i % states.size();
             var paid = day.minusDays(7 + 18L * (i % 4));
@@ -303,16 +357,16 @@ public class CrmDemoSeed {
         return as(actor, () -> {
             var at = date.atTime(14, 0);
             long id = work.saveService(null, new CrmWorkspace.ServiceInput(customer, scene.kind(), at,
-                PREFIX + scene.title() + "。 " + scene.details(), Set.of(participant.getId()))).service().id();
-            if (!"PENDING".equals(status)) {
-                var actual = at.isAfter(now()) ? now() : at;
-                work.status(id, new CrmWorkspace.ChangeStatus(status, actual));
-            }
+                scene.title() + "。 " + scene.details(), Set.of(participant.getId()), Set.of(), 1, "THEATRE")).service().id();
             work.addNote(id, switch (status) {
                 case "COMPLETED" -> "已整理反馈，并发出回访资料。";
                 case "CANCELLED" -> "客户调整行程，待确认新的活动时间。";
                 default -> "已确认对接人，活动前一天再次核对名单。";
             });
+            if (!"PENDING".equals(status)) {
+                var actual = at.isAfter(now()) ? now() : at;
+                work.status(id, new CrmWorkspace.ChangeStatus(status, actual));
+            }
             return id;
         });
     }
@@ -331,7 +385,7 @@ public class CrmDemoSeed {
     }
 
     private void book(CashDemo row, String direction, long amount, String note) {
-        commerce.cash(row.serviceId(), new CrmCommerce.CashInput(direction, amount, row.date(), PREFIX + note, UUID.randomUUID()));
+        commerce.cash(row.serviceId(), new CrmCommerce.CashInput(direction, amount, row.date(), note, UUID.randomUUID()));
     }
 
     private void seedStaff(List<UserEntity> staff, UserEntity hr, LocalDate day) {
@@ -346,7 +400,7 @@ public class CrmDemoSeed {
             as(hr, () -> {
                 if (db.number("SELECT COUNT(*) FROM crm_staff_profiles WHERE user_id=?", id) == 0) contracts.saveStaff(id, job);
                 try {
-                    return contracts.archive(id, PREFIX + "员工合同样本", end.minusYears(1), end, pdf);
+                    return contracts.archive(id, "员工劳动合同", end.minusYears(1), end, pdf);
                 } catch (IOException e) {
                     throw new UncheckedIOException(e);
                 }

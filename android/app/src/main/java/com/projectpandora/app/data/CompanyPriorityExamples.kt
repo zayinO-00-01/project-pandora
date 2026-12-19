@@ -12,6 +12,6 @@ object CompanyPriorityExamples {
         "沉淀团队工作规范" to "统一任务派发、进度反馈和会议纪要模板，减少重复沟通。",
         "完善数据安全检查" to "核对账号权限、敏感信息展示与历史记录访问，形成整改清单。",
         "准备季度经营复盘" to "汇总重点项目成果与风险，明确下一阶段的目标和行动计划。",
-        "组织阶段成果演示" to "准备业务场景、演示账号和验收材料，展示任务到日报的工作闭环。"
+        "完善会员服务流程" to "统一活动预约、到场核销和客户回访流程。"
     ).mapIndexed {index,(title,detail)->PanelItem(-101L-index,title,index,null,detail)}
 }

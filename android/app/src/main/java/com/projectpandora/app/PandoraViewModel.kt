@@ -384,7 +384,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         val me=state.value.session ?: return
         val previous=store.dispatchBuffer(me)
         if(previous!=null && (previous.title.isNotBlank() || previous.detail.isNotBlank() || previous.taskId!=null)) {
-            openDispatch();mutable.update{it.copy(notice="已有未保存草稿，已为你保留，请先处理草稿再使用示例。")};return
+            openDispatch();mutable.update{it.copy(notice="已有未保存草稿，已为你保留，请先处理草稿再使用模板。")};return
         }
         openDispatch();changeDispatch(title=title,detail=detail)
     }
@@ -869,7 +869,7 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
                 mutable.update {s->s.copy(saving=false,tasks=s.tasks.map {if(it.id==result.id)result else it},
                     selectedTaskDetail=if(s.selectedTaskId==result.id)result else s.selectedTaskDetail,
                     reviews=s.reviews.filterNot {it.id==result.id},notice=when(decision) {
-                        TaskDecision.REQUEST_COMPLETION -> "完成申请已提交，等待直属上级审核。"
+                        TaskDecision.REQUEST_COMPLETION -> if (result.status == "done") "任务已完成。" else "完成申请已提交，等待直属上级审核。"
                         TaskDecision.APPROVE -> "已通过审核。"
                         TaskDecision.REJECT -> "已驳回。"
                     })}

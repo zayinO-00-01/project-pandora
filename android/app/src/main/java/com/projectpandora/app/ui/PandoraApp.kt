@@ -81,7 +81,8 @@ import java.time.format.DateTimeFormatter
             state.screen=="day" && companyTab!=COMPANY_CALENDAR -> companyTab=COMPANY_CALENDAR
             state.screen=="labels" -> model.screen("profile")
             state.screen in listOf("organization","inbox") -> model.backFromWorkspace()
-            state.screen in listOf("tasks","directory","archive") -> model.screen("day")
+            state.screen=="archive" -> model.screen("profile")
+            state.screen in listOf("tasks","directory") -> model.screen("day")
             else -> model.screen("home")
         }
     }
@@ -143,7 +144,7 @@ import java.time.format.DateTimeFormatter
             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {NavigationBar(containerColor=MaterialTheme.colorScheme.background,tonalElevation=0.dp,modifier=Modifier.widthIn(max=600.dp).fillMaxWidth().height(72.dp),windowInsets=WindowInsets(0,0,0,0)) {
                 val items=listOf(Triple("home","首页",R.drawable.console_home),Triple("day","公司",R.drawable.console_calendar),Triple("logs","日志",R.drawable.console_log),Triple("profile","我的",R.drawable.console_person))
                 items.forEach {(key,label,icon)->
-                    val active=state.screen==key || (state.screen in listOf("organization","inbox") && state.workspaceReturnScreen==key) || (key=="day" && state.screen in listOf("tasks","directory","archive","crm-service","crm-customer")) || (key=="profile" && state.screen=="labels") || (key=="home" && state.screen=="ai")
+                    val active=state.screen==key || (state.screen in listOf("organization","inbox") && state.workspaceReturnScreen==key) || (key=="day" && state.screen in listOf("tasks","directory","crm-service","crm-customer")) || (key=="profile" && state.screen in listOf("labels","archive")) || (key=="home" && state.screen=="ai")
                     val filled=when(key) {"home"->Icons.Filled.Home;"day"->Icons.Filled.DateRange;"logs"->Icons.Filled.Edit;else->Icons.Filled.Person}
                     NavigationBarItem(selected=active,onClick={feedback();model.screen(key)},enabled=!state.saving,
                         icon={if(active && key=="day")Icon(painterResource(R.drawable.console_calendar_filled),null,modifier=Modifier.size(21.dp)) else if(active)Icon(filled,null,modifier=Modifier.size(21.dp)) else Icon(painterResource(icon),null,modifier=Modifier.size(21.dp))},
@@ -231,7 +232,7 @@ import java.time.format.DateTimeFormatter
         "FOUNDER"->"创始人：可给公司任一业务成员建任务、修改任务定义；创建及本人提交进度直接生效，其他成员的进度仍须其当前直属上级审批。"
         "DEPT_HEAD"->"部门老总：可给公司任一业务成员建任务，创建及本人进度须当前直属上级审批；可审核直属下级申请；可穿透查看部门下属；查看直属上级须申请并获批准。"
         "TEAM_LEAD"->"团队长：可给公司任一业务成员建任务，创建及本人进度须当前直属上级审批；可审核直属下级申请；可查看团队下属；查看直属上级须申请并获批准。"
-        "LEADER"->"当前连接旧版演示服务，权限以该服务为准。"
+        "LEADER"->"当前连接旧版服务，权限以该服务为准。"
         else->"员工：可给公司任一业务成员建任务，创建及本人进度经当前直属上级审批后生效；查看直属上级须申请并获批准。"
     }
     details?.let {section->AlertDialog(modifier=Modifier.panelOutline(MaterialTheme.shapes.extraLarge),containerColor=MaterialTheme.colorScheme.surface,onDismissRequest={details=null},title={Text(if(section=="access")"账号与权限" else "当前服务")},text={Text(if(section=="access")"$permissionText\n\n组织关系由管理员在 Web 维护；组织查看与申请从“我的 → 工作入口 → 公司组织”进入。" else "${me.server}\n\n工作记录保存在此服务。无法连接时，请检查网络或联系管理员。")},confirmButton={ControlTextButton(onClick={details=null}) {Text("关闭")}})}
@@ -260,6 +261,7 @@ import java.time.format.DateTimeFormatter
                 Text(AppRoles.label(me.role)+" · "+me.username,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        ProfileEntry("个人资料与岗位",!state.saving) {model.screen("archive")}
         }
         AccountSettings(state,model) {avatarPicker=true}
         ProfileSection("显示与反馈") {
