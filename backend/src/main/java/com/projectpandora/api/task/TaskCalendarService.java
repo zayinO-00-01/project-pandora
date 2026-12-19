@@ -31,7 +31,7 @@ public class TaskCalendarService {
     // The company calendar inherits the creator/responsible scope of GET /tasks,
     // not the broader department or temporary review detail scopes.
     private static final String VISIBLE = """
-        t.deleted_at IS NULL AND t.approval_status='approved'
+        t.deleted_at IS NULL AND t.reception_example=FALSE AND t.approval_status='approved'
         AND t.due_at >= :startAt AND t.due_at < :endAt
         AND (t.created_by=:viewer OR t.assignee_id=:viewer OR EXISTS (
             SELECT 1 FROM task_assignees a WHERE a.task_id=t.id AND a.user_id=:viewer

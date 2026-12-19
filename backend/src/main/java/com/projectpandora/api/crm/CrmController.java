@@ -29,9 +29,14 @@ class CrmController {
         this.profiles = profiles;
     }
 
-    record Text(String text) {}
+    record Text(String text) {
+        @com.fasterxml.jackson.annotation.JsonAnySetter
+        public void rejectExtraField(String key, Object value) {
+            throw new IllegalArgumentException("仅可提交服务内容");
+        }
+    }
     record Reason(String reason) {}
-    record Task(Long taskId) {}
+
     record Use(Long serviceId) {}
     record Grants(Set<String> permissions) {}
 
@@ -103,16 +108,16 @@ class CrmController {
     }
     @PostMapping("/services")
     @ResponseStatus(HttpStatus.CREATED)
-    public CrmWorkspace.ServiceDetail service(@RequestBody CrmWorkspace.ServiceInput input) { return work.saveService(null, input); }
+    public CrmWorkspace.ServiceDetail service(@RequestBody CrmWorkspace.ServiceInput input) { return commerce.register(null, input); }
     @GetMapping("/services/{id}")
     public CrmWorkspace.ServiceDetail service(@PathVariable long id) { return work.serviceDetail(id); }
     @PutMapping("/services/{id}")
     public CrmWorkspace.ServiceDetail service(@PathVariable long id, @RequestBody CrmWorkspace.ServiceInput input) {
-        return work.saveService(id, input);
+        return commerce.register(id, input);
     }
     @PutMapping("/services/{id}/status")
     public CrmWorkspace.ServiceDetail status(@PathVariable long id, @RequestBody CrmWorkspace.ChangeStatus input) {
-        return work.status(id, input);
+        return commerce.changeStatus(id, input);
     }
     @PostMapping("/services/{id}/transfer")
     public Map<String, String> transfer(@PathVariable long id, @RequestBody CrmWorkspace.Transfer input) {
@@ -121,14 +126,10 @@ class CrmController {
     }
     @PostMapping("/services/{id}/notes")
     public CrmWorkspace.ServiceDetail note(@PathVariable long id, @RequestBody Text input) { return work.addNote(id, input.text()); }
-    @PostMapping("/services/{id}/tasks")
-    public CrmWorkspace.ServiceDetail link(@PathVariable long id, @RequestBody Task input) {
-        if (input.taskId() == null) throw bad("请选择跟进任务");
-        return work.linkTask(id, input.taskId());
-    }
+
     @PostMapping("/services/{id}/corrections")
     public Map<String, String> correct(@PathVariable long id, @RequestBody CrmWorkspace.Correction input) {
-        work.correct(id, input);
+        commerce.correctService(id, input);
         return Map.of("message", "已更正");
     }
     @PostMapping("/orders/{id}/uses")
@@ -165,6 +166,16 @@ class CrmController {
     @PutMapping("/admin/staff/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void staff(@PathVariable long id, @RequestBody CrmContracts.StaffInput input) { contracts.saveStaff(id, input); }
+    @GetMapping("/roster")
+    public List<CrmCommerce.RosterEntry> roster() { return commerce.roster(); }
+
+
+    @GetMapping("/customers/{id}/admission")
+    public CrmCommerce.Admission admission(@PathVariable long id, @RequestParam String kind,
+            @RequestParam java.time.LocalDate day, @RequestParam int showLevel, @RequestParam String cardType) {
+        return commerce.preview(id,kind,day,showLevel,cardType);
+    }
+
     @GetMapping("/admin/contracts")
     public List<CrmContracts.Contract> contracts(@RequestParam(required = false) Long userId) { return contracts.list(userId); }
     @PostMapping(value = "/admin/contracts", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

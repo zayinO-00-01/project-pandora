@@ -1,5 +1,7 @@
 package com.projectpandora.app.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
 import okhttp3.mockwebserver.MockWebServer
@@ -40,7 +42,7 @@ class ApiClientTest {
             paths.forEachIndexed {i,path ->
                 val request=server.takeRequest()
                 assertEquals(path,request.path);assertEquals(methods[i],request.method)
-                if(i==0)assertNull(request.getHeader("Authorization")) else assertEquals("Bearer abc",request.getHeader("Authorization"))
+                if(i==0) { assertNull(request.getHeader("Authorization")); assertEquals("ANDROID",com.google.gson.JsonParser.parseString(request.body.readUtf8()).asJsonObject.get("client")?.asString) } else assertEquals("Bearer abc",request.getHeader("Authorization"))
                 if(i==1)assertTrue(request.body.readUtf8().contains("draft"))
                 if(i==3)assertTrue(request.body.readUtf8().contains("修改内容"))
             }
@@ -60,6 +62,20 @@ class ApiClientTest {
             assertEquals("/api/v1/company-notices/12/note",request.path)
             assertEquals("PUT",request.method)
             assertTrue(request.body.readUtf8().contains("我的备注"))
+        }
+    }
+    @Test fun replacedSessionExplainsWhyAndNotifiesTheActiveWorkspace() = kotlinx.coroutines.runBlocking {
+        MockWebServer().use {server ->
+            server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"SESSION_REPLACED","message":"您的账号已在其他设备登录，请重新登录。"}"""))
+            server.start()
+            val api=ApiClient(server.url("/").toString())
+            val me=Session(ServerAddress.normalize(server.url("/").toString()),"old",3,"STAFF","员工","staff")
+            val event=async(start=kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { sessionFailures.first() }
+            val error=runCatching {api.crmDashboard(me)}.exceptionOrNull() as ApiException
+            assertTrue(error.replaced)
+            val (session, cause)=kotlinx.coroutines.withTimeout(2000) { event.await() }
+            assertEquals(me,session)
+            assertEquals("您的账号已在其他设备登录，请重新登录。",cause.message)
         }
     }
     @Test fun apiErrorKeepsReadableStatus() {

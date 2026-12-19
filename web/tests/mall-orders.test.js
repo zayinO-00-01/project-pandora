@@ -39,3 +39,11 @@ test('blank templates and possibly truncated Excel numeric identifiers are rejec
   const rows = mallSheetRows([{ data: [mallHeaders, row({ 订单编号: 1234567890123456, 支付状态: '未支付' })] }]);
   assert.match(mallImportRows(rows, 2).issues[0].message, /文本格式/);
 });
+
+test('optional order rebate is carried through Excel import without guessing', () => {
+  const rows = mallSheetRows([{data:[[...mallHeaders,'合作返现'],[...row(),'8.90']]}]);
+  rows[0].paidOn='2026-11-11';
+  assert.match(mallImportRows(rows,2).csv, /cashbackAmount\n.*"8.90"$/);
+  rows[0].cashback='-1';
+  assert.equal(mallImportRows(rows,2).issues.length,1);
+});

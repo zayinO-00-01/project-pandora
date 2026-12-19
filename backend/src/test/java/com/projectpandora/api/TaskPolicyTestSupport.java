@@ -18,7 +18,7 @@ final class TaskPolicyTestSupport {
     }
     static String token(MockMvc mvc,ObjectMapper json,String username) throws Exception {
         var response=mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
-            .content(json.writeValueAsString(Map.of("username",username,"password","demo1234"))))
+            .content(json.writeValueAsString(Map.of("username",username,"password","demo1234","client","WEB"))))
             .andExpect(status().isOk()).andReturn().getResponse();
         return "Bearer "+json.readTree(response.getContentAsString()).get("token").asText();
     }

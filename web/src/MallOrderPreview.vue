@@ -37,6 +37,7 @@ function copyProduct(row) {
           </td>
           <td>
             订单金额 {{ row.orderAmount }} 元<br>原表实付 {{ row.exportedReceived }} 元
+            <div v-if="row.cashback">合作返现 {{ row.cashback }} 元</div>
             <label>支付状态<select v-model="row.status" :disabled="busy" @change="emit('edit')">
               <option value="">请选择</option>
               <option v-for="(label, value) in statuses" :key="value" :value="value">{{ label }}</option>

@@ -11,7 +11,20 @@ import java.net.URI
 import java.net.SocketTimeoutException
 import java.time.LocalDate
 
-class ApiException(val status: Int, message: String): Exception(message)
+class ApiException(val status: Int, message: String, val replaced: Boolean = false): Exception(message)
+
+// CRM and the mall also issue requests outside the main view model.
+private val failures = kotlinx.coroutines.flow.MutableSharedFlow<Pair<Session,ApiException>>(
+    extraBufferCapacity=8, onBufferOverflow=kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+internal val sessionFailures: kotlinx.coroutines.flow.SharedFlow<Pair<Session,ApiException>> = failures
+
+private fun checkSession(status: Int, response: String, session: Session?) {
+    if (status != 401 || session == null) return
+    val replaced = runCatching { JsonParser.parseString(response).asJsonObject.get("error")?.asString }.getOrNull() == "SESSION_REPLACED"
+    val error = ApiException(401, if (replaced) "您的账号已在其他设备登录，请重新登录。" else "登录已过期，请重新登录。", replaced)
+    failures.tryEmit(session to error)
+    throw error
+}
 object ServerAddress {
     fun normalize(raw: String): String {
         val uri=try {URI(raw.trim())} catch(_:Exception) {throw IllegalArgumentException("请输入完整的 http:// 或 https:// 服务器地址")}
@@ -63,12 +76,18 @@ class ApiClient(address: String) {
     private inline fun <reified T> crmList(session: Session, path: String): List<T> =
         request("/crm$path", "GET", null, session, object : TypeToken<List<T>>() {}.type)
     private var customerProfileVerified=false
+    internal var canAssignTier=false
+        private set
     private fun requireCustomerProfileServer(session: Session) {
         if(customerProfileVerified)return
         val capabilities=request<com.google.gson.JsonObject>("/crm/capabilities","GET",null,session,com.google.gson.JsonObject::class.java)
         if((capabilities.get("customerProfileVersion")?.asInt ?: 0)<1)throw ApiException(409,"当前服务器尚未升级完整客户资料接口，请部署配套后端后重试；本次未保存资料。")
+        canAssignTier=session.role=="FOUNDER" || capabilities.getAsJsonArray("permissions")?.any{it.asString=="SHOP_IMPORT"}==true
         customerProfileVerified=true
     }
+    internal fun roster(session:Session):List<RosterEntry> = crmList(session,"/roster")
+    internal fun admission(session:Session,id:Long,kind:String,day:String,level:Int,card:String):Admission =
+        request("/crm/customers/$id/admission?kind=$kind&day=$day&showLevel=$level&cardType=$card","GET",null,session,Admission::class.java)
     internal fun crmMembers(session: Session): List<CrmMember> = crmList(session, "/members")
     internal fun crmDashboard(session:Session):CrmDashboard = request("/crm/dashboard","GET",null,session,CrmDashboard::class.java)
     internal fun confirmArrangement(session:Session,id:Long) = requestVoid("/crm/services/$id/confirm","POST",session)
@@ -100,8 +119,6 @@ class ApiClient(address: String) {
         request("/crm/services/$id/transfer", "POST", mapOf("ownerId" to ownerId, "reason" to reason), session, ActionResult::class.java)
     internal fun crmFollowUp(session: Session, id: Long, text: String): CrmServiceDetail =
         request("/crm/services/$id/notes", "POST", mapOf("text" to text), session, CrmServiceDetail::class.java)
-    internal fun crmLinkTask(session: Session, id: Long, taskId: Long): CrmServiceDetail =
-        request("/crm/services/$id/tasks", "POST", mapOf("taskId" to taskId), session, CrmServiceDetail::class.java)
     internal fun crmCorrect(session: Session, id: Long, customerId: Long, ownerId: Long, actualAt: String, description: String, reason: String): ActionResult =
         request("/crm/services/$id/corrections", "POST",
             mapOf("customerId" to customerId, "ownerId" to ownerId, "actualAt" to actualAt, "description" to description, "reason" to reason),
@@ -122,7 +139,7 @@ class ApiClient(address: String) {
     }
     fun deleteTodo(session: Session,id: String): DailyTodo = request("/personal-todos/$id","DELETE",null,session,DailyTodo::class.java)
     fun login(username: String, password: String): Session {
-        val result: LoginResponse=request("/auth/login","POST",mapOf("username" to username,"password" to password),null,LoginResponse::class.java)
+        val result: LoginResponse=request("/auth/login","POST",mapOf("username" to username,"password" to password,"client" to "ANDROID"),null,LoginResponse::class.java)
         if(result.role=="ADMIN")throw ApiException(403,"系统管理员请使用 Web 管理端，App 仅供业务账号使用")
         if(result.token.isNullOrBlank() || result.userId<=0 || result.role !in AppRoles.business)throw ApiException(502,"登录响应不完整，请检查服务地址")
         return Session(server,result.token,result.userId,result.role,result.displayName,username)
@@ -283,6 +300,7 @@ class ApiClient(address: String) {
             val status=connection.responseCode
             if(status !in 200..299) {
                 val response=connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use {it.readText()} ?: ""
+                checkSession(status,response,session)
                 val serverMessage=runCatching {JsonParser.parseString(response).asJsonObject.get("message")?.asString}.getOrNull()
                 throw ApiException(status,serverMessage ?: when(status) {
                     403->"无权操作这条记录"
@@ -313,6 +331,7 @@ class ApiClient(address: String) {
             val stream=if(status in 200..299)connection.inputStream else connection.errorStream
             val response=stream?.bufferedReader(Charsets.UTF_8)?.use {it.readText()} ?: ""
             if(status !in 200..299) {
+                checkSession(status,response,session)
                 val serverMessage=runCatching {JsonParser.parseString(response).asJsonObject.get("message")?.asString}.getOrNull()
                 throw ApiException(status,serverMessage ?: when(status) {
                     401->"账号密码错误或登录已过期，请重新登录"

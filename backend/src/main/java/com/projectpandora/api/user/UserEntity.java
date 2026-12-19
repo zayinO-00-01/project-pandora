@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 @Entity
+@org.hibernate.annotations.DynamicUpdate
 @Table(name = "users")
 public class UserEntity {
 
@@ -98,6 +99,17 @@ public class UserEntity {
     private String avatarData;
     @Column(name="token_version",nullable=false)
     private int tokenVersion=0;
+    @Column(name="android_session",nullable=false)
+    private long androidSession;
+    @Column(name="web_session",nullable=false)
+    private long webSession;
+
+    public long startSession(LoginClient client) {
+        return client == LoginClient.WEB ? ++webSession : ++androidSession;
+    }
+    public long sessionVersion(LoginClient client) {
+        return client == LoginClient.WEB ? webSession : androidSession;
+    }
     public String getAvatarData() {return avatarData==null?avatarImage:avatarData;}
     public void setAvatarData(String value) {avatarData=value;avatarImage=value;avatar=null;}
     public int getTokenVersion() {return tokenVersion;}

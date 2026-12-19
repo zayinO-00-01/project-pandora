@@ -12,6 +12,9 @@ public interface UserRepository extends JpaRepository<UserEntity,Long> {
     @Query("select u from UserEntity u where u.id=:id")
     Optional<UserEntity> lockById(@org.springframework.data.repository.query.Param("id") Long id);
     Optional<UserEntity> findByUsername(String username);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from UserEntity u where u.username=:username")
+    Optional<UserEntity> lockByUsername(@org.springframework.data.repository.query.Param("username") String username);
     Optional<UserEntity> findByPhone(String phone);
     Optional<UserEntity> findByIdCard(String idCard);
     List<UserEntity> findByManagerId(Long managerId);

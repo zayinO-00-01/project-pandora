@@ -48,7 +48,7 @@ class MidtermAcceptanceTests {
     }
     String token(String actor) {
         var user = users.findByUsername(actor).orElseThrow();
-        return "Bearer " + jwt.createToken(user.getId(), user.getUsername(), user.getRole(), user.getTokenVersion());
+        return "Bearer " + jwt.createToken(user.getId(), user.getUsername(), user.getRole(), user.getTokenVersion(), com.projectpandora.api.user.LoginClient.ANDROID, user.sessionVersion(com.projectpandora.api.user.LoginClient.ANDROID));
     }
     long uid(String actor) { return users.findByUsername(actor).orElseThrow().getId(); }
     LocalDate today() { return LocalDate.now(ZoneId.of("Asia/Shanghai")); }

@@ -5,10 +5,6 @@ import static java.nio.charset.StandardCharsets.US_ASCII;
 
 import com.projectpandora.api.business.BusinessController;
 import com.projectpandora.api.security.UserPrincipal;
-import com.projectpandora.api.task.CreateTaskRequest;
-import com.projectpandora.api.task.ReviewRequest;
-import com.projectpandora.api.task.TaskApprovalRequest;
-import com.projectpandora.api.task.TaskService;
 import com.projectpandora.api.user.Role;
 import com.projectpandora.api.user.UserEntity;
 import com.projectpandora.api.user.UserRepository;
@@ -44,7 +40,6 @@ public class CrmDemoSeed {
     private static final List<String> PRODUCTS = List.of("MEMBERSHIP", "ANNUAL_CARD", "GENERAL");
 
     private static final String RECEPTION_SOURCE = "pandora-reception-examples-v1";
-    private final TaskService tasks;
     private final CrmStore db;
     private final UserRepository users;
     private final CrmAccess access;
@@ -54,9 +49,8 @@ public class CrmDemoSeed {
     private final BusinessController business;
     private final MallService mall;
 
-    CrmDemoSeed(TaskService tasks, CrmStore db, UserRepository users, CrmAccess access, CrmWorkspace work,
+    CrmDemoSeed(CrmStore db, UserRepository users, CrmAccess access, CrmWorkspace work,
                 CrmCommerce commerce, CrmContracts contracts, BusinessController business, MallService mall) {
-        this.tasks = tasks;
         this.db = db;
         this.users = users;
         this.access = access;
@@ -110,7 +104,7 @@ public class CrmDemoSeed {
         if (examples && !imported(RECEPTION_SOURCE)) {
             receptionExamples(founder, staff);
             db.audit(admin.getId(), "DEMO_DATA", RECEPTION_SOURCE);
-            result+=" 新增 60 条接待活动、120 条关联任务。";
+            result+=" 新增 60 条接待活动及多人服务记录。";
         }
         if (benefits && !imported(BENEFITS)) {
             entitlementExamples(founder,staff);
@@ -167,7 +161,7 @@ public class CrmDemoSeed {
         }
         // One new account with an outstanding receivable, without changing any existing finance grant.
         long handoffCustomer=as(founder,()->work.saveCustomer(null,new CrmWorkspace.CustomerInput("COMPANY",
-            "云桥艺术中心","叶知遥",phone(19),"云桥艺术中心","女","活动总监",null,"events@example.org","ACTIVE")).id());
+            "云桥艺术中心","叶知遥",phone(19),"云桥艺术中心","女","活动总监",null,"events@example.org","ACTIVE",null,null)).id());
         grantViewers(founder,handoffCustomer,ops);
         long handoff=service(founder,ops,handoffCustomer,SCENARIOS.get(0),day.plusDays(4),"PENDING");
         db.write("UPDATE crm_services SET handover_required=TRUE,receivable_cents=128000 WHERE id=?",handoff);
@@ -237,10 +231,7 @@ public class CrmDemoSeed {
             if (i == 0) {
                 as(ops, () -> {
                     work.transfer(next, new CrmWorkspace.Transfer(partner.getId(), "由下一班接待同事确认活动安排"));
-                    db.values(Long.class, """
-                        SELECT id FROM dispatch_tasks WHERE deleted_at IS NULL AND approval_status='approved'
-                          AND (created_by=? OR assignee_id=?) ORDER BY id DESC LIMIT 1
-                        """, ops.getId(), ops.getId()).stream().findFirst().ifPresent(taskId -> work.linkTask(done, taskId));
+
                     return null;
                 });
             }
@@ -280,7 +271,6 @@ public class CrmDemoSeed {
         for (int i = 0; i < 60; i++) {
             var actor = staff.get(i % staff.size());
             var partner = staff.get((i + 1) % staff.size());
-            var manager = users.findById(Objects.requireNonNull(actor.getManagerId(), "演示员工须有直属上级")).orElseThrow();
             int index = i % PEOPLE.size();
             long customer = db.number("SELECT customer_id FROM crm_shop_members WHERE source_code=? AND member_number=?",
                 SOURCE, "member-" + (index + 1));
@@ -298,25 +288,10 @@ public class CrmDemoSeed {
                 as(actor, () -> work.status(serviceId, new CrmWorkspace.ChangeStatus(
                     completed ? "COMPLETED" : "CANCELLED", completed ? at : null)));
             }
-            var start = date.minusDays(2).atStartOfDay(zone).toInstant();
-            var due = (date.isBefore(day) ? day : date).plusDays(1).atTime(18,0).atZone(zone).toInstant();
-            var preparation = cancelled ? "释放预留资源" : plan.prepare();
-            long prep = as(actor, () -> tasks.create(new CreateTaskRequest(preparation + " · " + subject,
-                cancelled ? "逐项取消场地及接待预订，记录退款进度。" : scene.details() + "请提交" + plan.evidence() + "。", "high", actor.getId(), due, null, start, null, null))).id();
-            as(manager, () -> tasks.review(prep, new TaskApprovalRequest("approved", "接待计划已确认")));
-            if (completed || batch == 4 || batch == 5) {
-                as(actor, () -> tasks.requestCompletion(prep));
-                if (completed) as(manager, () -> tasks.approve(prep, new ReviewRequest("已核对" + plan.evidence() + "。")));
-                if (batch == 5) as(manager, () -> tasks.reject(prep, new ReviewRequest("请补充" + plan.evidence() + "。")));
+            if (!cancelled) {
+                as(actor, () -> work.addNote(serviceId, plan.prepare()));
+                as(partner, () -> work.addNote(serviceId, scene.details()));
             }
-            var follow = cancelled ? "确认改约意向" : plan.followUp();
-            long followId = as(founder, () -> tasks.create(new CreateTaskRequest(follow + " · " + subject,
-                cancelled ? "客户已取消，联系对方确认两个可选日期，未确认前不要重新预订。" :
-                "与接待同事复核现场情况，提交" + plan.evidence() + "，注明遗留事项及跟进人。",
-                completed ? "high" : "normal", actor.getId(), due.plusSeconds(86400), null,
-                at.atZone(zone).toInstant(), null, null))).id();
-            as(actor, () -> work.linkTask(serviceId, prep));
-            as(actor, () -> work.linkTask(serviceId, followId));
         }
     }
 
@@ -382,16 +357,16 @@ public class CrmDemoSeed {
         return as(actor, () -> {
             var at = date.atTime(14, 0);
             long id = work.saveService(null, new CrmWorkspace.ServiceInput(customer, scene.kind(), at,
-                scene.title() + "。 " + scene.details(), Set.of(participant.getId()))).service().id();
-            if (!"PENDING".equals(status)) {
-                var actual = at.isAfter(now()) ? now() : at;
-                work.status(id, new CrmWorkspace.ChangeStatus(status, actual));
-            }
+                scene.title() + "。 " + scene.details(), Set.of(participant.getId()), Set.of(), 1, "THEATRE")).service().id();
             work.addNote(id, switch (status) {
                 case "COMPLETED" -> "已整理反馈，并发出回访资料。";
                 case "CANCELLED" -> "客户调整行程，待确认新的活动时间。";
                 default -> "已确认对接人，活动前一天再次核对名单。";
             });
+            if (!"PENDING".equals(status)) {
+                var actual = at.isAfter(now()) ? now() : at;
+                work.status(id, new CrmWorkspace.ChangeStatus(status, actual));
+            }
             return id;
         });
     }

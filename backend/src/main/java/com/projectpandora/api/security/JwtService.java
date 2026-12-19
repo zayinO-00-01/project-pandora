@@ -1,5 +1,6 @@
 package com.projectpandora.api.security;
 
+import com.projectpandora.api.user.LoginClient;
 import com.projectpandora.api.user.Role;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
@@ -30,12 +31,18 @@ public class JwtService {
     }
 
     public String createToken(Long userId,String username,Role role,int version) {
+        return createToken(userId,username,role,version,LoginClient.ANDROID,0);
+    }
+
+    public String createToken(Long userId, String username, Role role, int version, LoginClient client, long session) {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("username", username)
                 .claim("role", role.name())
                 .claim("ver",version)
+                .claim("client",client.name())
+                .claim("session",session)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(expireHours, ChronoUnit.HOURS)))
                 .signWith(key)
