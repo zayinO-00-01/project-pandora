@@ -22,7 +22,11 @@ internal data class MallWrite(val path:String,val requestId:String=UUID.randomUU
     val addresses:List<Delivery>?=null,val revision:Long?=null,val yuan:Int?=null)
 
 internal val orderColumns="序号 用户名称 会员到期日 会员备注 会员权益已省金额 活动参与次数 未中奖次数 订单编号 收货人 手机号 收货地址 交易单号 快递公司 快递单号 商品信息 订单金额 实付金额 订单状态 下单时间 支付状态".split(" ")
-internal fun exportSales(stream:OutputStream, orders:List<Sale>, founder:Boolean) {
+internal fun writeCheckedOrders(stream:OutputStream,rows:List<CheckedRow>) {
+    require(rows.isNotEmpty() && rows.all{it.missing.isEmpty() && it.cells.size==20 && it.cells.none(String::isBlank)})
+    exportSales(stream,emptyList(),true,rows)
+}
+internal fun exportSales(stream:OutputStream, orders:List<Sale>, founder:Boolean,checked:List<CheckedRow>?=null) {
     require(founder)
     val rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     val ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -34,7 +38,7 @@ internal fun exportSales(stream:OutputStream, orders:List<Sale>, founder:Boolean
         fun relationships(body:String)="""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">$body</Relationships>"""
         part("[Content_Types].xml","""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="$mime.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="$mime.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="$mime.worksheet+xml"/></Types>""")
         part("_rels/.rels",relationships("""<Relationship Id="rId1" Type="$rel/officeDocument" Target="xl/workbook.xml"/>"""))
-        part("xl/workbook.xml","""<workbook xmlns="$ns" xmlns:r="$rel"><sheets><sheet name="积分商城订单" sheetId="1" r:id="rId1"/><sheet name="积分支付明细" sheetId="2" r:id="rId2"/></sheets></workbook>""")
+        part("xl/workbook.xml","""<workbook xmlns="$ns" xmlns:r="$rel"><sheets><sheet name="${if(checked==null)"积分商城订单" else "线上商城订单"}" sheetId="1" r:id="rId1"/><sheet name="${if(checked==null)"积分支付明细" else "字段说明"}" sheetId="2" r:id="rId2"/></sheets></workbook>""")
         part("xl/_rels/workbook.xml.rels",relationships((1..2).joinToString("") { """<Relationship Id="rId$it" Type="$rel/worksheet" Target="worksheets/sheet$it.xml"/>""" }))
         fun sheet(n:Int,headers:List<String>,fields:(Int,Sale)->List<Any?>) {
             part("xl/worksheets/sheet$n.xml",buildString {
@@ -46,7 +50,14 @@ internal fun exportSales(stream:OutputStream, orders:List<Sale>, founder:Boolean
                         append(if(v is Number) "<c><v>$v</v></c>" else """<c t="inlineStr"><is><t>$text</t></is></c>""")
                     }; append("</row>")
                 }
-                row(headers); orders.forEachIndexed { i,s -> row(fields(i,s)) }; append("</sheetData></worksheet>")
+                if(checked!=null && n==2) row(listOf("金额单位为元，累计会员数据按订单付款时间统计，请勿跨订单相加。"))
+                else row(headers)
+                if(checked!=null && n==1) checked.forEach { record ->
+                    row(record.cells.mapIndexed { index, value ->
+                        if(index in listOf(0,4,5,6,15,16)) value.toBigDecimal() else value
+                    })
+                }
+                orders.forEachIndexed { i,s -> row(fields(i,s)) }; append("</sheetData></worksheet>")
             })
         }
         sheet(1,orderColumns) { i,s -> with(s) { listOf(i+1,buyer,null,null,null,null,null,id,delivery?.name,delivery?.phone,

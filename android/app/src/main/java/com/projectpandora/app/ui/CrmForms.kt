@@ -110,7 +110,7 @@ internal fun CrmCustomerForm(initial: CrmCustomer?, directory:List<CrmCustomer>,
             listOf(0L to "无关联公司")+companies.map{it.id to it.name},!busy){parent=it;company=""}
         if(!corp && parent==0L) CrmField(company,"其他公司名称（可选）",120,!busy){company=it}
         CrmPicker("已购买年卡",if(annual)"是" else "否",listOf(true to "是",false to "否"),!busy){annual=it}
-        CrmPicker("合作状态",if(cooperation=="PARTNER")"已合作" else "潜在合作",listOf("POTENTIAL" to "潜在合作","PARTNER" to "已合作"),!busy){cooperation=it}
+
         if(!corp) CrmPicker("性别",gender,listOf("男" to "男","女" to "女","未填写" to "未填写"),!busy){gender=it}
         if(!corp) CrmField(job,"职务",80,!busy){job=it};CrmField(phone,"电话",30,!busy){phone=it}
         if(!corp) CrmField(identity,"身份证号",18,!busy){identity=it};CrmField(email,"电子邮箱",160,!busy){email=it}
@@ -139,7 +139,7 @@ internal fun CrmServiceForm(initial: CrmService?, customer: CrmCustomer?, custom
             Column {
                 OutlinedTextField(search,{search=it},label={Text("搜索姓名")},singleLine=true)
                 Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())) {
-                    members.filter { it.id!=session.userId && it.id !in people && it.name.contains(search.trim(),true) }.forEach { person ->
+                    members.filter { it.id != (initial?.owner?.id ?: session.userId) && it.id !in people && it.name.contains(search.trim(),true) }.forEach { person ->
                         Surface(onClick={guests=ArrayList(if(person.id in guests) guests-person.id else guests+person.id)}) {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                                 Checkbox(person.id in guests,null,Modifier.padding(12.dp))
@@ -215,7 +215,7 @@ internal fun CrmCorrectionForm(row: CrmService, customers: List<CrmCustomer>, me
     var reason by rememberSaveable { mutableStateOf("") }
     CrmDialog("更正完成记录", busy, error, desc.isNotBlank() && reason.isNotBlank(), dismiss, { submit(customerId, ownerId, date, desc, reason) }) {
         val businessCustomers = (listOf(row.customerId to row.customerName) + customers.map { it.id to it.name }).distinctBy { it.first }
-        val businessMembers = (listOf(row.owner.id to row.owner.name) + members.map { it.id to it.name }).distinctBy { it.first }
+        val businessMembers = (listOf(row.owner.id to row.owner.name) + members.filter { member -> row.guests.orEmpty().none { it.id == member.id } }.map { it.id to it.name }).distinctBy { it.first }
         CrmPicker("客户", businessCustomers.firstOrNull { it.first == customerId }?.second ?: "请选择", businessCustomers, !busy) { customerId = it }
         CrmPicker("负责人", businessMembers.firstOrNull { it.first == ownerId }?.second ?: "请选择", businessMembers, !busy) { ownerId = it }
         CrmDateTime("实际发生时间", date, !busy) { date = it }
@@ -274,7 +274,7 @@ internal fun CrmConfirm(title: String, message: String, busy: Boolean, error: St
             if(!visible) Text("确认后将同时收回联系方式和限时字段权限。") else {
                 Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(contact,{contact=it},enabled=!busy);Text("完整对接人及电话")}
                 Text("限时资料",style=MaterialTheme.typography.titleSmall)
-                listOf("name" to "对接人","companyName" to "公司","phone" to "电话","idNumber" to "身份证号","email" to "电子邮箱","jobTitle" to "职务","cooperation" to "合作状态").chunked(2).forEach {row->
+                listOf("name" to "对接人","companyName" to "公司","phone" to "电话","idNumber" to "身份证号","email" to "电子邮箱","jobTitle" to "职务").chunked(2).forEach {row->
                     Row(Modifier.fillMaxWidth()){row.forEach {(key,label)->Row(Modifier.weight(1f),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(key in fields,{checked->fields=if(checked)fields+key else fields-key},enabled=!busy);Text(label)}}}
                 }
                 if(fields.isNotEmpty()) {
