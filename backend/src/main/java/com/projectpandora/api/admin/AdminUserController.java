@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import com.projectpandora.api.common.ApiException;
 import com.projectpandora.api.crm.CrmAccountLifecycle;
+import com.projectpandora.api.crm.CrmContracts;
+import org.springframework.web.multipart.MultipartFile;
 import com.projectpandora.api.security.AccessService;
 import com.projectpandora.api.user.*;
 import jakarta.validation.Valid;
@@ -26,9 +28,11 @@ public class AdminUserController {
     private final AccessService access;
     private final OrganizationGuard organization;
     private final ViewRequestRepository requests;
+    private final CrmContracts contracts;
     private final CrmAccountLifecycle crmAccounts;
     public AdminUserController(UserRepository users,PasswordEncoder passwords,AccessService access,
-            OrganizationGuard organization,ViewRequestRepository requests,CrmAccountLifecycle crmAccounts) {
+            OrganizationGuard organization,ViewRequestRepository requests,CrmAccountLifecycle crmAccounts, CrmContracts contracts) {
+        this.contracts=contracts;
         this.users=users;this.passwords=passwords;this.access=access;this.organization=organization;this.requests=requests;
         this.crmAccounts=crmAccounts;
     }
@@ -59,6 +63,17 @@ public class AdminUserController {
             request.emergencyContact(),request.emergencyPhone(),request.address());
         var all=new ArrayList<>(currentUsers);all.add(user);validateHierarchy(all);
         return ResponseEntity.status(201).body(AdminUserResponse.from(users.saveAndFlush(user)));
+    }
+    @PostMapping(value="/onboard", consumes="multipart/form-data")
+    @Transactional(isolation=Isolation.READ_COMMITTED, rollbackFor=Exception.class)
+    public ResponseEntity<AdminUserResponse> onboard(@Valid @RequestPart("account") CreateUserRequest account,
+            @RequestPart("file") MultipartFile file, @RequestParam String title, @RequestParam LocalDate signedOn,
+            @RequestParam LocalDate startOn, @RequestParam LocalDate endOn) throws java.io.IOException {
+        access.assertAdmin();
+        if (account.role()==Role.ADMIN) throw new ApiException(400,"管理员不能绑定劳动合同");
+        var created=create(account);
+        contracts.onboard(access.currentUser().getId(),created.getBody().id(),title,signedOn,startOn,endOn,file);
+        return created;
     }
     @PatchMapping("/{id}")
     @Transactional(isolation=Isolation.READ_COMMITTED)

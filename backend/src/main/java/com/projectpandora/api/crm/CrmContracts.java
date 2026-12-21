@@ -12,7 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
-class CrmContracts {
+public class CrmContracts {
     private static final int MAX_PDF = 1_000_000;
     private static final byte[] PDF_MAGIC = {'%', 'P', 'D', 'F', '-'};
     private final CrmStore db;
@@ -28,7 +28,7 @@ class CrmContracts {
     record StaffRow(long userId, String jobTitle, String responsibilities) {}
     record Staff(long id, String name, Role role, boolean disabled, String department, String jobTitle, String responsibilities) {}
     record StaffInput(String jobTitle, String responsibilities) {}
-    record Contract(long id, long userId, String title, LocalDate startOn, LocalDate endOn, String fileName) {}
+    record Contract(long id, long userId, String title, LocalDate startOn, LocalDate endOn, LocalDate signedOn, String fileName) {}
     record Pdf(String fileName, byte[] pdfData) {}
     record Dates(LocalDate startOn, LocalDate endOn, String reason) {}
     record Recipient(long id) {}
@@ -69,10 +69,10 @@ class CrmContracts {
     }
     List<Contract> list(Long employeeId) {
         var scope = access.requiredPermission(CrmAccess.CONTRACTS);
-        if (employeeId == null) return db.rows(Contract.class, "SELECT id,user_id,title,start_on,end_on,file_name FROM crm_contracts ORDER BY end_on,id");
+        if (employeeId == null) return db.rows(Contract.class, "SELECT id,user_id,title,start_on,end_on,signed_on,file_name FROM crm_contracts ORDER BY end_on,id");
         employee(scope, employeeId);
         return db.rows(Contract.class, """
-            SELECT id,user_id,title,start_on,end_on,file_name FROM crm_contracts WHERE user_id=? ORDER BY end_on,id
+            SELECT id,user_id,title,start_on,end_on,signed_on,file_name FROM crm_contracts WHERE user_id=? ORDER BY end_on,id
             """, employeeId);
     }
     Pdf pdf(long id) {
@@ -88,6 +88,20 @@ class CrmContracts {
         db.lock();
         var scope = access.requiredPermission(CrmAccess.CONTRACTS);
         employee(scope, userId);
+        return store(scope.id(), userId, rawTitle, null, start, end, file);
+    }
+
+    // Only called from the admin create-account transaction. No access to other contracts.
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void onboard(long actor, long userId, String title, LocalDate signedOn, LocalDate start,
+                        LocalDate end, MultipartFile file) throws IOException {
+        if (signedOn == null || signedOn.getYear() < 2000 || signedOn.isAfter(today()) || end == null || signedOn.isAfter(end))
+            throw bad("请核对合同签订日期");
+        store(actor, userId, title, signedOn, start, end, file);
+    }
+
+    private long store(long actor, long userId, String rawTitle, LocalDate signedOn, LocalDate start,
+                       LocalDate end, MultipartFile file) throws IOException {
         var title = required(rawTitle, 120, "合同名称");
         validateDates(start, end);
         if (file.getSize() < 5 || file.getSize() > MAX_PDF) throw bad("请上传不超过 1 MB 的 PDF");
@@ -97,18 +111,19 @@ class CrmContracts {
         if (!filename.toLowerCase(Locale.ROOT).endsWith(".pdf") || filename.matches("(?s).*[\\x00-\\x1F\\\\/].*"))
             throw bad("请选择扩展名为 .pdf 的文件");
         long id = db.insert("""
-            INSERT INTO crm_contracts (user_id,title,start_on,end_on,file_name,pdf_data,recorded_by) VALUES (?,?,?,?,?,?,?)
-            """, userId, title, start, end, filename, contents, scope.id());
-        db.audit(scope.id(), "CONTRACT_ARCHIVE", "contract=" + id);
+            INSERT INTO crm_contracts (user_id,title,start_on,end_on,file_name,pdf_data,recorded_by,signed_on) VALUES (?,?,?,?,?,?,?,?)
+            """, userId, title, start, end, filename, contents, actor, signedOn);
+        db.audit(actor, "CONTRACT_ARCHIVE", "contract=" + id);
         return id;
     }
     @Transactional
     public void updateDates(long id, Dates input) {
         db.lock();
         var scope = access.requiredPermission(CrmAccess.CONTRACTS);
-        var before = db.one(Contract.class, "SELECT id,user_id,title,start_on,end_on,file_name FROM crm_contracts WHERE id=?", id)
+        var before = db.one(Contract.class, "SELECT id,user_id,title,start_on,end_on,signed_on,file_name FROM crm_contracts WHERE id=?", id)
             .orElseThrow(CrmStore::missing);
         validateDates(input.startOn(), input.endOn());
+        if (before.signedOn()!=null && input.endOn().isBefore(before.signedOn())) throw bad("到期日期不能早于签订日期");
         String reason = required(input.reason(), 500, "更改原因");
         if (before.startOn().equals(input.startOn()) && before.endOn().equals(input.endOn())) return;
         db.write("UPDATE crm_contracts SET start_on=?,end_on=? WHERE id=?", input.startOn(), input.endOn(), id);
