@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { api, timeLabel } from './api';
 import { roles, eligibleManagers, departmentFor, draftForStorage, restoreDraft, editableProfile, profileForSave, profileInputError, phoneError, inspectIdCard, requiresManager, emergencyPhoneError, organizationGroups, organizationTree, accountInputError, departmentLabel } from './admin-state';
 import { createNoticeNoteEditor } from './notice-note';
+import { extractContract, onboardingBody } from './onboarding';
 import OrganizationTree from './OrganizationTree.vue';
 import CrmAdmin from './CrmAdmin.vue';
 
@@ -15,7 +16,36 @@ const emptyForm = () => ({ id: null, username: '', displayName: '', role: 'STAFF
   departmentName: '', phone: '', idCard: '', birthDate: '', gender: '', hireDate: '', emergencyContact: '', emergencyPhone: '', address: '' });
 const form = reactive(emptyForm());
 const baseline = ref(JSON.stringify(form));
-const dirty = computed(() => JSON.stringify(form) !== baseline.value);
+const contract = ref(null);
+const contractKey = ref(0);
+function clearContract() {
+  contractKey.value++;
+  contract.value = null;
+}
+watch(() => form.role, role => { if (role === 'ADMIN') clearContract(); });
+async function chooseContract(event) {
+  const file = event.target.files[0];
+  clearContract();
+  formError.value = '';
+  if (!file) return;
+  if (!/\.pdf$/i.test(file.name) || file.size > 1000000 || file.size < 5) {
+    formError.value = '请选择不超过 1 MB 的 PDF。'; return;
+  }
+  const key = contractKey.value;
+  contract.value = { file, title:file.name.replace(/\.pdf$/i,'').slice(0,120), signedOn:'', startOn:'', endOn:'', reading:true };
+  try {
+    const fields = await extractContract(file);
+    if (key !== contractKey.value) return;
+    Object.assign(contract.value,fields);
+    if (!form.displayName && fields.name) form.displayName = fields.name;
+    if (!form.phone && fields.phone) form.phone = fields.phone;
+  } catch {
+    // Leave all date fields editable for scanned or encrypted files.
+  } finally {
+    if (key === contractKey.value) contract.value.reading = false;
+  }
+}
+const dirty = computed(() => !!contract.value || JSON.stringify(form) !== baseline.value);
 const isAdmin = computed(() => session.value?.role === 'ADMIN');
 const crmAccess = ref(null), crmAccessError = ref('');
 const hasCrmWeb = computed(() => crmAccess.value?.revenue ||
@@ -212,6 +242,7 @@ const writeCache = (key, value) => { try { sessionStorage.setItem(key, JSON.stri
 const removeCache = key => { try { sessionStorage.removeItem(key); } catch { /* Storage is optional. */ } };
 
 function resetForm(user = null) {
+  clearContract();
   numberInputErrors.phone = '';
   numberInputErrors.emergencyPhone = '';
   numberInputErrors.idCard = '';
@@ -323,6 +354,15 @@ async function saveUser() {
   const original = formOriginal.value;
   const validationError = numberInputErrors.phone || numberInputErrors.emergencyPhone || numberInputErrors.idCard || accountInputError(form, users.value) || profileInputError(form, original);
   if (validationError) { formError.value = validationError; return; }
+  const entry = !form.id && form.role !== 'ADMIN' ? contract.value : null;
+  if (entry) {
+    if (entry.reading || !entry.title.trim() || !entry.signedOn || !entry.startOn || !entry.endOn) {
+      formError.value = '请补全合同名称和日期。'; return;
+    }
+    if (entry.endOn < entry.startOn || entry.endOn < entry.signedOn) {
+      formError.value = '合同到期日不能早于签订日或生效日。'; return;
+    }
+  }
   const changeManager = !original || original.role !== form.role || String(original.managerId ?? '') !== form.managerId;
   if (canHaveManager.value && !selectedManagerValid.value) { formError.value = '请选择角色更高且已启用的直属上级。'; return; }
   const editing = form.id !== null;
@@ -341,7 +381,7 @@ async function saveUser() {
   } else Object.assign(payload, { username: form.username.trim(), password: form.password, managerId: form.managerId ? Number(form.managerId) : null });
   saving.value = true;
   try {
-    const result = await api(editing ? `/admin/users/${form.id}` : '/admin/users', { token: session.value.token, method: editing ? 'PATCH' : 'POST', body: payload });
+    const result = await api(editing ? `/admin/users/${form.id}` : entry ? '/admin/users/onboard' : '/admin/users', { token: session.value.token, method: editing ? 'PATCH' : 'POST', body: onboardingBody(payload, entry) });
     users.value = editing ? users.value.map(user => user.id === result.id ? result : user) : [...users.value, result];
     removeCache(draftKey(session.value)); memoryRecovery = null;
     const changedSelf = result.id === session.value.userId;
@@ -351,7 +391,7 @@ async function saveUser() {
       endSession('账号修改已保存，请使用当前账号信息重新登录。'); return;
     }
     if (changedSelf) { session.value.displayName = result.displayName; writeCache('pandora-admin-session', session.value); }
-    success.value = `${displayName(result)}的账号已${editing ? '更新' : '创建'}。`;
+    success.value = `${displayName(result)}的账号已${editing ? '更新' : entry ? '创建，合同已归档' : '创建'}。`;
   } catch (error) {
     if ([401, 403].includes(error.status)) expire(error);
     else {
@@ -443,7 +483,29 @@ onBeforeUnmount(() => { loadController?.abort(); resetNotices(); window.removeEv
       <p v-if="success" class="success" role="status">✓ {{ success }}</p><p v-if="loadError" class="error" role="alert">{{ loadError }} <button class="text-button" @click="loadUsers" :disabled="loading || saving">重新加载</button></p>
       <div class="account-grid account-management-grid"><section class="panel directory"><div class="section-heading"><h2>全部账号 <span>{{ filteredUsers.length }}</span></h2><span v-if="refreshedAt">刷新于 {{ timeLabel(refreshedAt) }}</span></div><p v-if="loading && !users.length" class="empty-state" role="status">正在读取账号…</p><p v-else-if="!filteredUsers.length" class="empty-state">{{ loadError ? '账号列表暂不可用，请重试。' : users.length ? '没有符合筛选条件的账号。' : '暂无账号。' }}</p><div v-else class="table-scroll"><table><thead><tr><th scope="col">账号 / 姓名</th><th scope="col">角色 / 直属上级 / 部门</th><th scope="col">状态</th><th scope="col"><span class="sr-only">操作</span></th></tr></thead><tbody><tr v-for="user in filteredUsers" :key="user.id" :class="{ selected: form.id === user.id }"><td><strong>{{ displayName(user) }} <small v-if="user.id === session.userId">我</small></strong><span class="account-username">{{ user.username }}</span></td><td>{{ roleName(user.role) }}<span class="account-manager">{{ managerName(user.managerId) }}</span><span class="account-department">{{ departmentOf(user) }}</span></td><td><span class="badge" :class="{ disabled: user.disabled }">{{ user.disabled ? '停用' : '启用' }}</span></td><td class="account-row-actions"><button type="button" class="text-button" :aria-label="`编辑${user.username}`" :disabled="saving" @click="chooseUser(user)">编辑</button><button type="button" class="text-button status-action" :class="{ 'danger-text': !user.disabled }" :aria-label="`${user.disabled ? '启用' : '停用'}${user.username}`" :disabled="saving || loading" @click="openStatusDialog(user, $event)">{{ user.disabled ? '启用' : '停用' }}</button></td></tr></tbody></table></div></section>
         <section class="panel account-editor"><div class="editor-heading"><div><h2>{{ form.id ? '编辑账号' : '新建账号' }}</h2></div><button v-if="form.id" class="button secondary small" @click="chooseUser()" :disabled="saving">＋ 新建</button></div><p v-if="notice" class="notice" role="status">{{ notice }}</p>
-          <form novalidate @submit.prevent="saveUser"><fieldset :disabled="saving"><section class="form-section" aria-labelledby="account-basic-title"><h3 id="account-basic-title">账号与组织</h3><label for="account-username">账号 <span v-if="!form.id">必填</span></label><input id="account-username" :value="form.username" @input="editAccountText('username', $event)" @paste="guardAccountTextPaste('username', $event)" :aria-invalid="!!textInputErrors.username" placeholder="字母、数字或下划线" autocomplete="off" :readonly="form.id !== null" required minlength="3" maxlength="64"><p v-if="textInputErrors.username" class="field-help field-invalid" role="status">{{ textInputErrors.username }}</p><template v-if="form.role !== 'ADMIN'"><label for="display-name">姓名 <span>必填</span></label><input id="display-name" :value="form.displayName" @input="editAccountText('displayName', $event)" @compositionend="editAccountText('displayName', $event)" @paste="guardAccountTextPaste('displayName', $event)" :aria-invalid="!!textInputErrors.displayName" autocomplete="off" required maxlength="64" placeholder="请输入姓名"><p v-if="textInputErrors.displayName" class="field-help field-invalid" role="status">{{ textInputErrors.displayName }}</p></template><label for="account-role">角色</label><select id="account-role" v-model="form.role"><option v-for="role in roles" :key="role.value" :value="role.value">{{ role.label }}</option></select><template v-if="form.role === 'DEPT_HEAD'"><label for="department-name">部门名称</label><input id="department-name" v-model="form.departmentName" maxlength="64" placeholder="例如：技术研发部"></template><label for="account-manager">直属上级 <span>{{ canHaveManager ? '必填' : '无需设置' }}</span></label><select id="account-manager" v-model="form.managerId" :disabled="!canHaveManager" :required="canHaveManager"><option value="">{{ canHaveManager ? '请选择直属上级' : '无需设置' }}</option><option v-if="!selectedManagerValid" :value="form.managerId" disabled>{{ managerName(form.managerId) }}（请重新选择）</option><option v-for="manager in managers" :key="manager.id" :value="String(manager.id)">{{ displayName(manager) }} · {{ roleName(manager.role) }}</option></select><p v-if="canHaveManager" class="department-preview"><span>所属部门</span><strong>{{ formDepartment === form ? form.departmentName.trim() || '尚未填写部门名称' : departmentLabel(formDepartment) }}</strong></p></section><section class="form-section" aria-labelledby="account-profile-title"><h3 id="account-profile-title">员工档案</h3><label for="account-phone">账号手机号 <span>必填</span></label><input id="account-phone" :value="form.phone" @input="editNumber('phone', $event)" @paste="guardNumberPaste('phone', $event)" type="tel" inputmode="numeric" autocomplete="off" required maxlength="11" placeholder="11 位手机号" :aria-invalid="!!accountPhoneError" aria-describedby="account-phone-help"><p v-show="accountPhoneError" id="account-phone-help" class="field-help field-invalid" aria-live="polite">{{ accountPhoneError }}</p><label for="account-idcard">身份证号 <span>必填</span></label><input id="account-idcard" :value="form.idCard" @input="editNumber('idCard', $event)" @paste="guardNumberPaste('idCard', $event)" autocomplete="off" required maxlength="18" placeholder="18 位，末位可为 X" :aria-invalid="!!idCardError" aria-describedby="id-card-help"><p v-show="idCardError" id="id-card-help" class="field-help field-invalid" aria-live="polite">{{ idCardError }}</p><div class="form-pair"><div><label for="account-birth">出生日期 <span>身份证自动填写</span></label><input id="account-birth" :value="accountBirthday" type="date" readonly></div><div><label for="account-gender">性别 <span>选填</span></label><select id="account-gender" v-model="form.gender"><option value="">未填写</option><option value="MALE">男</option><option value="FEMALE">女</option><option value="UNSPECIFIED">不透露</option></select></div></div><div class="form-pair"><div><label for="account-hire">入职日期 <span>选填</span></label><input id="account-hire" v-model="form.hireDate" type="date"></div><div><label for="account-ec">紧急联系人 <span>选填</span></label><input id="account-ec" v-model="form.emergencyContact" maxlength="64" autocomplete="off"></div></div><label for="account-ep">紧急联系电话 <span>选填</span></label><input id="account-ep" :value="form.emergencyPhone" @input="editNumber('emergencyPhone', $event)" @paste="guardNumberPaste('emergencyPhone', $event)" maxlength="11" inputmode="numeric" autocomplete="off" type="tel" :aria-invalid="!!emergencyError" aria-describedby="emergency-phone-help"><p id="emergency-phone-help" class="field-help" :class="{ 'field-invalid': emergencyError }" aria-live="polite">{{ emergencyError || '11 位手机号。' }}</p><label for="account-address">住址 <span>选填</span></label><input id="account-address" v-model="form.address" maxlength="255" autocomplete="off"></section><section class="form-section" aria-labelledby="account-password-title"><h3 id="account-password-title">登录设置</h3><label for="account-password">{{ form.id ? '重置密码' : '初始密码' }} <span>{{ form.id ? '选填' : '6–72 个字符' }}</span></label><input id="account-password" v-model="form.password" type="password" autocomplete="new-password" :required="!form.id" minlength="6" maxlength="72" :placeholder="form.id ? '留空则不修改' : '设置初始密码'"></section><p v-if="form.id === session.userId" class="field-help">修改自己的角色或密码后，需要重新登录。</p><p v-if="formError" class="error" role="alert">{{ formError }}</p><div class="editor-actions account-editor-actions"><span v-if="dirty">有未保存的修改</span><button type="button" class="button secondary" @click="chooseUser(null, form.id ? '是否放弃未保存的修改？' : '是否清空已填写的内容？')">{{ form.id ? '取消' : '清空表单' }}</button><button type="submit" class="button primary" :disabled="saving || loading || Boolean(loadError)">{{ saving ? '正在保存…' : form.id ? '保存修改' : '创建账号' }}</button></div></fieldset></form>
+          <form novalidate @submit.prevent="saveUser"><fieldset :disabled="saving"><section class="form-section" aria-labelledby="account-basic-title"><h3 id="account-basic-title">账号与组织</h3><label for="account-username">账号 <span v-if="!form.id">必填</span></label><input id="account-username" :value="form.username" @input="editAccountText('username', $event)" @paste="guardAccountTextPaste('username', $event)" :aria-invalid="!!textInputErrors.username" placeholder="字母、数字或下划线" autocomplete="off" :readonly="form.id !== null" required minlength="3" maxlength="64"><p v-if="textInputErrors.username" class="field-help field-invalid" role="status">{{ textInputErrors.username }}</p><template v-if="form.role !== 'ADMIN'"><label for="display-name">姓名 <span>必填</span></label><input id="display-name" :value="form.displayName" @input="editAccountText('displayName', $event)" @compositionend="editAccountText('displayName', $event)" @paste="guardAccountTextPaste('displayName', $event)" :aria-invalid="!!textInputErrors.displayName" autocomplete="off" required maxlength="64" placeholder="请输入姓名"><p v-if="textInputErrors.displayName" class="field-help field-invalid" role="status">{{ textInputErrors.displayName }}</p></template><label for="account-role">角色</label><select id="account-role" v-model="form.role"><option v-for="role in roles" :key="role.value" :value="role.value">{{ role.label }}</option></select><template v-if="form.role === 'DEPT_HEAD'"><label for="department-name">部门名称</label><input id="department-name" v-model="form.departmentName" maxlength="64" placeholder="例如：技术研发部"></template><label for="account-manager">直属上级 <span>{{ canHaveManager ? '必填' : '无需设置' }}</span></label><select id="account-manager" v-model="form.managerId" :disabled="!canHaveManager" :required="canHaveManager"><option value="">{{ canHaveManager ? '请选择直属上级' : '无需设置' }}</option><option v-if="!selectedManagerValid" :value="form.managerId" disabled>{{ managerName(form.managerId) }}（请重新选择）</option><option v-for="manager in managers" :key="manager.id" :value="String(manager.id)">{{ displayName(manager) }} · {{ roleName(manager.role) }}</option></select><p v-if="canHaveManager" class="department-preview"><span>所属部门</span><strong>{{ formDepartment === form ? form.departmentName.trim() || '尚未填写部门名称' : departmentLabel(formDepartment) }}</strong></p></section><section class="form-section" aria-labelledby="account-profile-title"><h3 id="account-profile-title">员工档案</h3><label for="account-phone">账号手机号 <span>必填</span></label><input id="account-phone" :value="form.phone" @input="editNumber('phone', $event)" @paste="guardNumberPaste('phone', $event)" type="tel" inputmode="numeric" autocomplete="off" required maxlength="11" placeholder="11 位手机号" :aria-invalid="!!accountPhoneError" aria-describedby="account-phone-help"><p v-show="accountPhoneError" id="account-phone-help" class="field-help field-invalid" aria-live="polite">{{ accountPhoneError }}</p><label for="account-idcard">身份证号 <span>必填</span></label><input id="account-idcard" :value="form.idCard" @input="editNumber('idCard', $event)" @paste="guardNumberPaste('idCard', $event)" autocomplete="off" required maxlength="18" placeholder="18 位，末位可为 X" :aria-invalid="!!idCardError" aria-describedby="id-card-help"><p v-show="idCardError" id="id-card-help" class="field-help field-invalid" aria-live="polite">{{ idCardError }}</p><div class="form-pair"><div><label for="account-birth">出生日期 <span>身份证自动填写</span></label><input id="account-birth" :value="accountBirthday" type="date" readonly></div><div><label for="account-gender">性别 <span>选填</span></label><select id="account-gender" v-model="form.gender"><option value="">未填写</option><option value="MALE">男</option><option value="FEMALE">女</option><option value="UNSPECIFIED">不透露</option></select></div></div><div class="form-pair"><div><label for="account-hire">入职日期 <span>选填</span></label><input id="account-hire" v-model="form.hireDate" type="date"></div><div><label for="account-ec">紧急联系人 <span>选填</span></label><input id="account-ec" v-model="form.emergencyContact" maxlength="64" autocomplete="off"></div></div><label for="account-ep">紧急联系电话 <span>选填</span></label><input id="account-ep" :value="form.emergencyPhone" @input="editNumber('emergencyPhone', $event)" @paste="guardNumberPaste('emergencyPhone', $event)" maxlength="11" inputmode="numeric" autocomplete="off" type="tel" :aria-invalid="!!emergencyError" aria-describedby="emergency-phone-help"><p id="emergency-phone-help" class="field-help" :class="{ 'field-invalid': emergencyError }" aria-live="polite">{{ emergencyError || '11 位手机号。' }}</p><label for="account-address">住址 <span>选填</span></label><input id="account-address" v-model="form.address" maxlength="255" autocomplete="off"></section>
+            <section v-if="!form.id && form.role !== 'ADMIN'" class="form-section" aria-labelledby="contract-title">
+              <h3 id="contract-title">入职合同</h3>
+              <label v-if="!contract">上传合同 <span>选填 · PDF，最大 1 MB</span>
+                <input type="file" accept=".pdf,application/pdf" @change="chooseContract">
+              </label>
+              <template v-else>
+                <p class="field-help" style="overflow-wrap:anywhere">{{ contract.file.name }} · <button class="text-button" type="button" @click="clearContract">移除</button></p>
+                <p v-if="contract.reading" role="status">正在识别合同…</p>
+                <template v-else>
+                  <p class="field-help" role="status">{{ contract.name || contract.signedOn || contract.endOn ? '请核对姓名、手机号和合同日期。' : '未识别到合同信息，请手动填写。' }}</p>
+                  <p v-if="contract.name && contract.name !== form.displayName" class="field-invalid">合同姓名：{{ contract.name }}，请核对员工姓名。</p>
+                  <p v-if="contract.phone && contract.phone !== form.phone" class="field-invalid">合同电话：{{ contract.phone }}，请核对账号手机号。</p>
+                  <label>合同名称<input v-model="contract.title" required maxlength="120"></label>
+                  <label>签订日期<input v-model="contract.signedOn" type="date" required></label>
+                  <div class="form-pair">
+                    <label>生效日期<input v-model="contract.startOn" type="date" required></label>
+                    <label>到期日期<input v-model="contract.endOn" :min="contract.startOn" type="date" required></label>
+                  </div>
+                </template>
+              </template>
+            </section>
+            <section class="form-section" aria-labelledby="account-password-title"><h3 id="account-password-title">登录设置</h3><label for="account-password">{{ form.id ? '重置密码' : '初始密码' }} <span>{{ form.id ? '选填' : '6–72 个字符' }}</span></label><input id="account-password" v-model="form.password" type="password" autocomplete="new-password" :required="!form.id" minlength="6" maxlength="72" :placeholder="form.id ? '留空则不修改' : '设置初始密码'"></section><p v-if="form.id === session.userId" class="field-help">修改自己的角色或密码后，需要重新登录。</p><p v-if="formError" class="error" role="alert">{{ formError }}</p><div class="editor-actions account-editor-actions"><span v-if="dirty">有未保存的修改</span><button type="button" class="button secondary" @click="chooseUser(null, form.id ? '是否放弃未保存的修改？' : '是否清空已填写的内容？')">{{ form.id ? '取消' : '清空表单' }}</button><button type="submit" class="button primary" :disabled="saving || loading || Boolean(loadError) || contract?.reading">{{ saving ? '正在保存…' : form.id ? '保存修改' : contract ? '创建账号并归档' : '创建账号' }}</button></div></fieldset></form>
         </section></div></template>
       <template v-if="activeTab === 'organization'">
         <header class="page-header"><h1>组织架构</h1><button type="button" class="button secondary" @click="loadUsers" :disabled="loading || saving">刷新</button></header>

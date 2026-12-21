@@ -38,19 +38,25 @@ internal fun exportSales(stream:OutputStream, orders:List<Sale>, founder:Boolean
         fun relationships(body:String)="""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">$body</Relationships>"""
         part("[Content_Types].xml","""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="$mime.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="$mime.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="$mime.worksheet+xml"/></Types>""")
         part("_rels/.rels",relationships("""<Relationship Id="rId1" Type="$rel/officeDocument" Target="xl/workbook.xml"/>"""))
-        part("xl/workbook.xml","""<workbook xmlns="$ns" xmlns:r="$rel"><sheets><sheet name="${if(checked==null)"积分商城订单" else "线上商城订单"}" sheetId="1" r:id="rId1"/><sheet name="${if(checked==null)"积分支付明细" else "字段说明"}" sheetId="2" r:id="rId2"/></sheets></workbook>""")
+        part("xl/workbook.xml","""<workbook xmlns="$ns" xmlns:r="$rel"><sheets><sheet name="${if(checked==null)"积分商城订单" else "线上商城订单"}" sheetId="1" r:id="rId1"/><sheet name="${if(checked==null)"积分支付明细" else "回导明细"}" sheetId="2" state="${if(checked==null)"visible" else "hidden"}" r:id="rId2"/></sheets></workbook>""")
         part("xl/_rels/workbook.xml.rels",relationships((1..2).joinToString("") { """<Relationship Id="rId$it" Type="$rel/worksheet" Target="worksheets/sheet$it.xml"/>""" }))
         fun sheet(n:Int,headers:List<String>,fields:(Int,Sale)->List<Any?>) {
             part("xl/worksheets/sheet$n.xml",buildString {
                 append("""<worksheet xmlns="$ns"><cols><col min="1" max="${headers.size}" width="24" customWidth="1"/></cols><sheetData>""")
+                var line=0
                 fun row(values:List<Any?>) {
-                    append("<row>")
-                    values.forEach { v ->
+                    line++
+                    append("""<row r="$line">""")
+                    values.forEachIndexed { column,v ->
+                        val cell="${'A'+column}$line"
                         val text=v?.toString().orEmpty().filter { it>=' ' }.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
-                        append(if(v is Number) "<c><v>$v</v></c>" else """<c t="inlineStr"><is><t>$text</t></is></c>""")
+                        append(if(v is Number) """<c r="$cell"><v>$v</v></c>""" else """<c r="$cell" t="inlineStr"><is><t>$text</t></is></c>""")
                     }; append("</row>")
                 }
-                if(checked!=null && n==2) row(listOf("金额单位为元，累计会员数据按订单付款时间统计，请勿跨订单相加。"))
+                if(checked!=null && n==2) {
+                    row("订单编号 原会员键 负责人编号 支付日期 退款日期 累计退款金额".split(" "))
+                    checked.forEach { record -> record.reimport?.let { row(it) } }
+                }
                 else row(headers)
                 if(checked!=null && n==1) checked.forEach { record ->
                     row(record.cells.mapIndexed { index, value ->

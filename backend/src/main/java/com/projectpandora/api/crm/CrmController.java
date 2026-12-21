@@ -141,6 +141,25 @@ class CrmController {
     public CrmCommerce.OrderView reverse(@PathVariable long id, @PathVariable long useId, @RequestBody Reason input) {
         return commerce.reverse(id, useId, input.reason());
     }
+    record ShopOrder(String memberNumber,String orderNumber,String product,java.math.BigDecimal amount,
+            java.math.BigDecimal refundAmount,LocalDate paidOn,LocalDate refundedOn,String name,String phone,
+            long ownerId,java.math.BigDecimal orderAmount,String productDescription,java.time.LocalDateTime orderedAt,
+            LocalDate membershipExpiresOn,java.math.BigDecimal cashbackAmount) {
+        String csv() {
+            var refunded=refundAmount==null?java.math.BigDecimal.ZERO:refundAmount;
+            String state=paidOn==null?"UNPAID":refunded.signum()==0?"PAID":
+                refunded.compareTo(amount==null?java.math.BigDecimal.ZERO:amount)==0?"REFUNDED":"PARTIAL_REFUND";
+            var cells=java.util.stream.Stream.of("mall-export",memberNumber,orderNumber,product==null?"GENERAL":product,
+                state,amount,refunded,paidOn,refundedOn,name,phone,ownerId,orderAmount,productDescription,orderedAt,
+                membershipExpiresOn,cashbackAmount).map(v->java.util.Objects.toString(v,""))
+                .map(v->"\""+v.replace("\"","\"\"")+"\"").collect(java.util.stream.Collectors.joining(","));
+            return String.join(",",CrmCsv.MALL_HEADER)+",cashbackAmount\n"+cells;
+        }
+    }
+    @PostMapping("/admin/shop-sync")
+    public CrmCommerce.ImportResult sync(@RequestBody ShopOrder order) {
+        return commerce.importOrders(new CrmCommerce.ImportInput(order.csv(),java.util.Map.of(),true));
+    }
     @PostMapping("/admin/imports")
     public CrmCommerce.ImportResult importOrders(@RequestBody CrmCommerce.ImportInput input) { return commerce.importOrders(input); }
     @GetMapping("/admin/imports")

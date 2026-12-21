@@ -907,6 +907,9 @@ class CrmAcceptanceTests {
         var pay=Map.of("orderId",id,"stage","核对","happened",day+"T10:00:00","detail","Recipient","reference","pay077",
             "address","Street 1","phone","13900000001","memo","无","deduction",1500,"discount",500);
         call(other,"POST",path,pay,404);
+        call(founder,"POST",path,pay,400);
+        jdbc.update("UPDATE crm_orders SET total_cents=2000,cashback_cents=1500 WHERE customer_id=? AND product='MEMBERSHIP'",customer);
+
         call(founder,"POST",path,pay,200);
         call(founder,"POST",path,pay,400);
         var send=Map.of("orderId",id,"stage","寄件","happened",day+"T12:00:00","detail","顺丰","reference","SF000777");
@@ -914,22 +917,60 @@ class CrmAcceptanceTests {
         call(founder,"POST",path,Map.of("orderId",id,"stage","领货","happened",day+"T11:00:00","detail","Warehouse","units",1),200);
         call(founder,"POST",path,send,200);
         assertThat(call(founder,"GET","/mall/records/"+customer,null,200).path("entries").size()).isEqualTo(3);
+        call(founder,"POST",path,Map.of("orderId",id,"stage","签收","happened",day+"T13:00:00","detail","公司前台"),200);
+        assertThat(call(founder,"GET","/mall/records/"+customer,null,200).path("entries").size()).isEqualTo(4);
         call(other,"GET","/mall/records/export",null,403);
         for(var result:call(founder,"GET","/mall/records/export",null,200)){
             var cells=result.path("cells");
             if(!cells.get(7).asText().equals("dispatch77")) continue;
             assertThat(cells.size()).isEqualTo(20);
+            assertThat(result.path("reimport").get(1).asText()).isEqualTo("member77");
+            assertThat(result.path("reimport").get(3).asText()).isEqualTo(day.toString());
             assertThat(result.path("missing").size()).isZero();
             assertThat(cells.get(13).asText()).isEqualTo("SF000777");
             assertThat(cells.get(4).asText()).isEqualTo("5.00");
             jdbc.update("UPDATE crm_orders SET refunded_cents=5000,last_refund_on=? WHERE id=?",day,id);
             call(founder,"POST","/mall/records/reversal",Map.of("orderId",id,"cents",600),400);
             call(founder,"POST","/mall/records/reversal",Map.of("orderId",id,"cents",250),200);
-            assertThat(call(founder,"GET","/mall/records/"+customer,null,200).path("saved").asLong()).isEqualTo(250);
+            var summary=call(founder,"GET","/mall/records/"+customer,null,200);
+            assertThat(summary.path("saved").asLong()).isEqualTo(250);
+            assertThat(summary.path("availableCashbackCents").asLong()).isEqualTo(750);
             jdbc.update("UPDATE crm_orders SET refunded_cents=total_cents WHERE id=?",id);
             assertThat(call(founder,"GET","/mall/records/"+customer,null,200).path("saved").asLong()).isZero();
+            assertThat(call(founder,"GET","/mall/records/"+customer,null,200).path("availableCashbackCents").asLong()).isEqualTo(1500);
             return;
         }
         throw new AssertionError("missing export");
+    }
+
+    @Test void onboardingRollsBackInvalidContractAndRestrictsAccess() throws Exception {
+        var admin=user("archive-admin",Role.ADMIN,null);
+        var staff=user("archive-staff",Role.STAFF,null);
+        var payload=json.writeValueAsBytes(Map.of("username","newhire","role","FOUNDER","displayName","Lin",
+            "phone","13900003991","idCard","11010519491231002X","password","entry123"));
+        for(int statusCode:new int[]{403,400,201}) {
+            mvc.perform(multipart("/api/v1/admin/users/onboard")
+                .file(new MockMultipartFile("account","account.json","application/json",payload))
+                .file(new MockMultipartFile("file","offer.pdf","application/pdf","%PDF-1.7".getBytes()))
+                .param("title","Contract").param("signedOn","2026-01-01").param("startOn","2026-01-02")
+                .param("endOn",statusCode==400?"2025-01-01":"2027-01-01")
+                .header("Authorization",token(statusCode==403?staff:admin))).andExpect(status().is(statusCode));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM crm_contracts c JOIN users u ON u.id=c.user_id WHERE u.username='newhire' AND c.signed_on='2026-01-01'",Integer.class)).isOne();
+    }
+    @Test void shopSyncReplaysWithoutDuplicatePayments() throws Exception {
+        var admin=user("sync-admin",Role.ADMIN,null);
+        var op=user("sync-owner",Role.FOUNDER,null);
+        var day=LocalDate.now(ZONE).minusDays(2);
+        var row=new HashMap<String,Object>(Map.of("orderNumber","sync077","memberNumber","syncuser","name","Sync",
+            "phone","13900002871","ownerId",op.getId(),"orderedAt",day+"T08:00:00","paidOn",day.toString(),
+            "amount","80.00","orderAmount","80.00","productDescription","Tea"));
+        String url="/admin/shop-sync";
+        crm(op,"POST",url,row,403);
+        grants(admin,op,"SHOP_IMPORT");
+        for(int i=0;i<2;i++) assertThat(crm(op,"POST",url,row,200).path("committed").asBoolean()).isTrue();
+        row.put("refundAmount","20.00");row.put("refundedOn",day.toString());
+        assertThat(crm(op,"POST",url,row,200).path("committed").asBoolean()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM crm_cash c JOIN crm_orders o ON c.order_id=o.id WHERE o.external_number='sync077'",Integer.class)).isEqualTo(2);
     }
 }

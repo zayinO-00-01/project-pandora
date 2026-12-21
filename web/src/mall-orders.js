@@ -48,6 +48,19 @@ export function mallSheetRows(sheets) {
   const known = names.filter(Boolean);
   if (new Set(known).size !== known.length) throw new Error('订单表存在重复列名，请核对表头。');
   const columns = new Map(names.map((name, index) => [name, index]));
+  const metadata = new Map();
+  const fields = ['订单编号','原会员键','负责人编号','支付日期','退款日期','累计退款金额'];
+  for (const sheet of sheets) {
+    if (!fields.every((name,i) => sheet.data[0]?.[i] === name)) continue;
+    for (const [number, key, owner, paidOn, refundedOn, refund] of sheet.data.slice(1)) {
+      const id = text(number).toLowerCase();
+      if (metadata.has(id)) throw new Error('回导明细中订单编号重复。');
+      if (!/^[a-zA-Z0-9_-]{1,80}$/.test(text(key)) || !/^[1-9]\d*$/.test(text(owner)))
+        throw new Error('回导明细的会员或负责人编号无效。');
+      metadata.set(id, { originalKey:text(key), originalOwner:text(owner), paidOn:onlyDate(paidOn),
+        refundedOn:onlyDate(refundedOn), refund:amount(refund) });
+    }
+  }
   const result = [];
   for (const [index, row] of rows.entries()) {
     if (!row.some(value => text(value))) continue;
@@ -70,6 +83,7 @@ export function mallSheetRows(sheets) {
       originalStatus: [order, payment].filter(Boolean).join(' / '),
       member: text(get('会员编号')), paidOn: onlyDate(get('支付日期')),
       refundedOn: onlyDate(get('退款日期')), refund: amount(get('累计退款金额')),
+      ...metadata.get(text(number).toLowerCase()),
     });
   }
   if (!result.length) throw new Error('这份 Excel 只有表头，没有订单。');
@@ -78,7 +92,7 @@ export function mallSheetRows(sheets) {
 }
 
 const csvCell = value => `"${String(value ?? '').replaceAll('"', '""')}"`;
-export const mallKey = row => `mall-export:${row.member ? `m-${row.member}` : `o-${row.number}`}`.toLowerCase();
+export const mallKey = row => `mall-export:${row.member ? `m-${row.member}` : row.originalKey || `o-${row.number}`}`.toLowerCase();
 const validAmount = value => /^\d{1,9}(?:\.\d{1,2})?$/.test(value);
 const validDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value);
 
@@ -122,7 +136,7 @@ export function mallImportRows(rows, owner) {
     lines.push([
       'mall-export', mallKey(row).slice('mall-export:'.length), row.number, row.product, row.status,
       paid ? row.received : '0', refunded ? row.refund : '', paid ? row.paidOn : '', refunded ? row.refundedOn : '',
-      row.buyer, row.phone, owner, row.orderAmount, row.description, row.orderedAt,
+      row.buyer, row.phone, row.originalOwner || owner, row.orderAmount, row.description, row.orderedAt,
       row.product === 'MEMBERSHIP' ? row.expiresOn : '',
       ...(withCashback ? [row.cashback] : []),
     ].map(csvCell).join(','));

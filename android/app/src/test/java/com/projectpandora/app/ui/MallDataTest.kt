@@ -21,6 +21,7 @@ class MallDataTest {
             val doc=DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(zip)
             val cells=doc.getElementsByTagName("c")
             assertEquals(40,cells.length)
+            assertEquals("H2",cells.item(27).attributes.getNamedItem("r")?.nodeValue)
             assertEquals(values[13],cells.item(33).textContent)
             assertEquals(values[14],cells.item(34).textContent)
         }

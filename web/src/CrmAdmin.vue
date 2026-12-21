@@ -93,7 +93,7 @@ function importCsv(apply) {
     const rows = mallRows.value;
     let content = csv.value;
     if (rows.length) {
-      if (!mallOwner.value) throw new Error('请选择这批订单的负责人。');
+      if (!mallOwner.value && rows.some(row => !row.originalOwner)) throw new Error('请选择这批订单的负责人。');
       const draft = mallImportRows(rows, mallOwner.value);
       if (draft.issues.length) {
         importResult.value = { ready: false, rows: draft.issues };
@@ -332,7 +332,7 @@ onMounted(() => activate(tab.value));
         <label>商城订单文件 <input type="file" accept=".xlsx,.csv" :disabled="busy" @change="readOrders"></label>
         <template v-if="mallRows.length">
           <div class="crm-actions">
-            <label>订单负责人<select v-model="mallOwner" :disabled="busy" @change="importResult = null"><option :value="null">请选择</option>
+            <label v-if="mallRows.some(row => !row.originalOwner)">订单负责人<select v-model="mallOwner" :disabled="busy" @change="importResult = null"><option :value="null">请选择</option>
               <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}（{{ m.id }}）</option></select></label>
             <span>共 {{ mallRows.length }} 条订单</span>
           </div>
@@ -347,7 +347,7 @@ onMounted(() => activate(tab.value));
           </details>
         </div>
         <div class="crm-actions">
-          <button class="button secondary" :disabled="busy || (!csv && !(mallRows.length && mallOwner))" @click="importCsv(false)">预览订单</button>
+          <button class="button secondary" :disabled="busy || (!csv && !(mallRows.length && (mallOwner || mallRows.every(row => row.originalOwner))))" @click="importCsv(false)">预览订单</button>
           <button class="button primary" :disabled="busy || !importResult?.ready || importResult.committed || importResult.alreadyImported" @click="importCsv(true)">确认导入</button>
         </div>
         <div v-if="importResult" class="table-scroll">
@@ -444,7 +444,7 @@ onMounted(() => activate(tab.value));
       </section>
       <section class="panel crm-block">
         <h2>合同归档</h2>
-        <button class="button secondary" :disabled="busy" @click="remind">检查 30 天内到期合同</button>
+        <button class="button secondary" :disabled="busy" @click="remind">检查 60 / 30 天到期提醒</button>
         <form v-if="staffId" ref="contractForm" class="crm-actions" @submit.prevent="uploadContract">
           <label>合同名称<input name="title" maxlength="120" required></label>
           <label>起始日期<input name="startOn" type="date" required></label>
@@ -453,9 +453,9 @@ onMounted(() => activate(tab.value));
           <button class="button primary" :disabled="busy">归档合同</button>
         </form>
         <p v-else>选择员工后可上传合同。</p>
-        <div class="table-scroll"><table><thead><tr><th>合同</th><th>员工</th><th>起止</th><th>操作</th></tr></thead>
+        <div class="table-scroll"><table><thead><tr><th>合同</th><th>员工</th><th>签订日期</th><th>起止</th><th>操作</th></tr></thead>
           <tbody><tr v-for="contract in contracts.filter(c => !staffId || c.userId === staffId)" :key="contract.id">
-            <td>{{ contract.title }}</td><td>{{ staff.find(u => u.id === contract.userId)?.name }}</td><td>{{ contract.startOn }} 至 {{ contract.endOn }}</td>
+            <td>{{ contract.title }}</td><td>{{ staff.find(u => u.id === contract.userId)?.name }}</td><td>{{ contract.signedOn || '—' }}</td><td>{{ contract.startOn }} 至 {{ contract.endOn }}</td>
             <td><button class="text-button" :disabled="busy" @click="openPdf(contract)">下载 PDF</button>
               <button class="text-button" :disabled="busy" @click="dateForm(contract)">修改日期</button></td>
           </tr></tbody>
