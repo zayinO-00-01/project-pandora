@@ -1,6 +1,6 @@
 package com.projectpandora.app.data
 
-internal data class RosterEntry(val id:Long,val name:String,val level:Int,val cards:List<String>)
+internal data class RosterEntry(val id:Long,val name:String,val level:Int,val cards:List<String>,val expiresOn:String?=null,val remaining:Int?=null,val quota:Int?=null)
 internal data class Admission(val level:Int,val required:Int,val available:Int,val reason:String)
 internal data class CrmMember(val id: Long, val name: String)
 internal data class CrmCustomer(

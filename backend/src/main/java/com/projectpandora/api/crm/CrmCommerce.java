@@ -365,22 +365,30 @@ class CrmCommerce {
         }
         return visible;
     }
-    record RosterEntry(long id,String name,int level,Set<String> cards) {}
+    record RosterEntry(long id,String name,int level,Set<String> cards,LocalDate expiresOn,Integer remaining,Integer quota) {}
     @Transactional(readOnly=true)
     public List<RosterEntry> roster() {
         var customers=work.customers(null);
         var visible=new HashSet<Long>();
         customers.forEach(c->visible.add(c.id()));
         var levels=new HashMap<Long,Integer>();
+        var best=new HashMap<Long,Order>();
         var cards=new HashMap<Long,Set<String>>();
         for(var o:db.rows(Order.class,"SELECT * FROM crm_orders WHERE product IN ('MEMBERSHIP','ANNUAL_CARD')")) {
             if(!visible.contains(o.customerId()) || !active(o)) continue;
             if(plan(o)==Plan.SHOW) {
                 if(remaining(o)>0) cards.computeIfAbsent(o.customerId(),k->new TreeSet<>()).add(benefit(o,Plan.SHOW));
-            } else levels.merge(o.customerId(),plan(o)==Plan.PREMIUM ? 3 : 2,Math::max);
+            } else {
+                levels.merge(o.customerId(),plan(o)==Plan.PREMIUM ? 3 : 2,Math::max);
+                best.merge(o.customerId(),o,(a,b)->Comparator.comparing((Order x)->plan(x)==Plan.PREMIUM)
+                    .thenComparing(this::expiry).thenComparingLong(Order::id).compare(a,b)>0?a:b);
+            }
         }
-        return customers.stream().map(c->new RosterEntry(c.id(),c.name(),levels.getOrDefault(c.id(),1),
-            cards.getOrDefault(c.id(),Set.of()))).toList();
+        return customers.stream().map(c->{
+            var selected=best.get(c.id());
+            return new RosterEntry(c.id(),c.name(),levels.getOrDefault(c.id(),1),cards.getOrDefault(c.id(),Set.of()),
+                selected==null?null:expiry(selected),selected==null?null:remaining(selected),selected==null?null:plan(selected).quota);
+        }).toList();
     }
     record Admission(int level, int required, int available, String reason) {}
     private static String cardType(Order o) {

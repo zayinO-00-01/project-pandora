@@ -881,4 +881,55 @@ class CrmAcceptanceTests {
         grants(admin, hr);
         crm(hr, "GET", "/admin/contracts/" + id + "/pdf", null, 403);
     }
+    @Test void drawsCountOncePerRoundAndAllowCorrections() throws Exception {
+        var founder=user("draw-tester",Role.FOUNDER,null);
+        long customer=companyFor(founder,"DrawCustomer","13977772121");
+        long service=complete(founder,customer,"OTHER");
+        for(String outcome:List.of("未中奖","未中奖","中奖")){
+            call(founder,"POST","/mall/records/draw",Map.of("serviceId",service,"roundNo",1,"outcome",outcome),200);
+            var result=call(founder,"GET","/mall/records/"+customer,null,200);
+            assertThat(result.path("misses").asInt()).isEqualTo(outcome.equals("中奖")?0:1);
+            assertThat(result.path("visits").asInt()).isEqualTo(1);
+        }
+    }
+
+    @Test void fulfillmentValidatesStepsAndExportsRealShipment() throws Exception {
+        var founder=user("dispatch-test",Role.FOUNDER,null);
+        grants(user("dispatch-admin",Role.ADMIN,null),founder,"SHOP_IMPORT");
+        var other=user("dispatch-other",Role.STAFF,founder);
+        var day=LocalDate.now(ZONE).minusDays(1);
+        String row="mall-export,member77,dispatch77,GENERAL,PAID,100,,"+day+",,Dispatch,18900002277,"+founder.getId()+",120,Tea,"+day+"T09:00:00,";
+        assertThat(upload(founder,row,true).path("committed").asBoolean()).isTrue();
+        long customer=importedCustomer(founder,"Dispatch");
+        long id=crm(founder,"GET","/customers/"+customer+"/orders",null,200).get(0).path("id").asLong();
+        giveMembership(customer,founder.getId(),"JOY");
+        String path="/mall/records/step";
+        var pay=Map.of("orderId",id,"stage","核对","happened",day+"T10:00:00","detail","Recipient","reference","pay077",
+            "address","Street 1","phone","13900000001","memo","无","deduction",1500,"discount",500);
+        call(other,"POST",path,pay,404);
+        call(founder,"POST",path,pay,200);
+        call(founder,"POST",path,pay,400);
+        var send=Map.of("orderId",id,"stage","寄件","happened",day+"T12:00:00","detail","顺丰","reference","SF000777");
+        call(founder,"POST",path,send,400);
+        call(founder,"POST",path,Map.of("orderId",id,"stage","领货","happened",day+"T11:00:00","detail","Warehouse","units",1),200);
+        call(founder,"POST",path,send,200);
+        assertThat(call(founder,"GET","/mall/records/"+customer,null,200).path("entries").size()).isEqualTo(3);
+        call(other,"GET","/mall/records/export",null,403);
+        for(var result:call(founder,"GET","/mall/records/export",null,200)){
+            var cells=result.path("cells");
+            if(!cells.get(7).asText().equals("dispatch77")) continue;
+            assertThat(cells.size()).isEqualTo(20);
+            assertThat(result.path("missing").size()).isZero();
+            assertThat(cells.get(13).asText()).isEqualTo("SF000777");
+            assertThat(cells.get(4).asText()).isEqualTo("5.00");
+            jdbc.update("UPDATE crm_orders SET refunded_cents=5000,last_refund_on=? WHERE id=?",day,id);
+            call(founder,"POST","/mall/records/reversal",Map.of("orderId",id,"cents",600),400);
+            call(founder,"POST","/mall/records/reversal",Map.of("orderId",id,"cents",250),200);
+            assertThat(call(founder,"GET","/mall/records/"+customer,null,200).path("saved").asLong()).isEqualTo(250);
+            jdbc.update("UPDATE crm_orders SET refunded_cents=total_cents WHERE id=?",id);
+            assertThat(call(founder,"GET","/mall/records/"+customer,null,200).path("saved").asLong()).isZero();
+            return;
+        }
+        throw new AssertionError("missing export");
+    }
 }

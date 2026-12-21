@@ -10,6 +10,23 @@ import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 
 class MallDataTest {
+    @Test fun checkedWorksheetPreservesIdentifiersAndRejectsMissingFields() {
+        val values=MutableList(20){"0"}
+        values[13]="001234567890123456"
+        values[14]="茶 & 水"
+        val out=ByteArrayOutputStream()
+        writeCheckedOrders(out,listOf(CheckedRow(values,emptyList())))
+        ZipInputStream(out.toByteArray().inputStream()).use { zip ->
+            while(zip.nextEntry?.name!="xl/worksheets/sheet1.xml") require(zip.available()>0)
+            val doc=DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(zip)
+            val cells=doc.getElementsByTagName("c")
+            assertEquals(40,cells.length)
+            assertEquals(values[13],cells.item(33).textContent)
+            assertEquals(values[14],cells.item(34).textContent)
+        }
+        values[9]=" "
+        assertTrue(runCatching{writeCheckedOrders(out,listOf(CheckedRow(values,emptyList())))}.isFailure)
+    }
     private val sale=Sale("客户A & B","大米",1,69,19,800,null,"微信支付")
     private val snapshot="""{"available":11800,"earned":12600,"frozen":800,"revision":1,"demo":true,"addresses":[],"ledger":[],"gifts":[{"id":1,"stock":7,"name":"大米","price":69,"points":1200,"mixed":800,"cash":19,"category":"粮油日用"}],"orders":[]}"""
     @Test fun retriesSendSameOrderIdWithoutClientPrices() {
