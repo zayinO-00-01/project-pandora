@@ -47,3 +47,14 @@ test('optional order rebate is carried through Excel import without guessing', (
   rows[0].cashback='-1';
   assert.equal(mallImportRows(rows,2).issues.length,1);
 });
+test('20 列订单按编号匹配回导明细，保留原会员键、负责人、退款日期和长编号', () => {
+  const data = [mallHeaders, row({ 会员到期日:'非会员', 支付状态:'部分退款' })];
+  const extra = [['订单编号','原会员键','负责人编号','支付日期','退款日期','累计退款金额'],
+    ['000012345678901234','member77','8','2026-10-01','2026-10-02','1.23']];
+  const rows = mallSheetRows([{ data }, { data: extra }]);
+  const draft = mallImportRows(rows, 2);
+  assert.deepEqual(draft.issues, []);
+  assert.match(draft.csv, /"member77","000012345678901234","GENERAL","PARTIAL_REFUND","880","1.23","2026-10-01","2026-10-02"/);
+  assert.match(draft.csv, /"8","1000.00"/);
+  assert.throws(() => mallSheetRows([{ data }, { data: [...extra,extra[1]] }]), /重复/);
+});

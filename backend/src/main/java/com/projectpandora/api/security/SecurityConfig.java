@@ -36,7 +36,7 @@ public class SecurityConfig {
                 .exceptionHandling(eh -> eh.authenticationEntryPoint(authEntryPoint))
                 .authorizeHttpRequests(
                         auth ->
-                                auth.requestMatchers(org.springframework.http.HttpMethod.GET, "/", "/index.html", "/assets/**", "/favicon.svg")
+                                auth.requestMatchers(org.springframework.http.HttpMethod.GET, "/", "/index.html", "/assets/**", "/cmaps/*.bcmap", "/favicon.svg")
                                         .permitAll()
                                         .requestMatchers("/api/v1/health")
                                         .permitAll()

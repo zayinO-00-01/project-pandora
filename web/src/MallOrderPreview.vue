@@ -55,7 +55,8 @@ function copyProduct(row) {
             </template>
           </td>
           <td>
-            <label>会员编号<input v-model.trim="row.member" maxlength="78" :disabled="busy" @input="emit('edit')"></label>
+            <p v-if="row.originalKey">原会员编号：{{ row.originalKey }} · 负责人编号：{{ row.originalOwner }}</p>
+            <label v-else>会员编号<input v-model.trim="row.member" maxlength="78" :disabled="busy" @input="emit('edit')"></label>
             <small>{{ mallKey(row) }}</small>
             <label v-if="row.product === 'MEMBERSHIP'">会员到期日<input v-model="row.expiresOn" type="date" :disabled="busy" @input="emit('edit')"></label>
           </td>

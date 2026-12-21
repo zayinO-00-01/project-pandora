@@ -917,11 +917,15 @@ class CrmAcceptanceTests {
         call(founder,"POST",path,Map.of("orderId",id,"stage","领货","happened",day+"T11:00:00","detail","Warehouse","units",1),200);
         call(founder,"POST",path,send,200);
         assertThat(call(founder,"GET","/mall/records/"+customer,null,200).path("entries").size()).isEqualTo(3);
+        call(founder,"POST",path,Map.of("orderId",id,"stage","签收","happened",day+"T13:00:00","detail","公司前台"),200);
+        assertThat(call(founder,"GET","/mall/records/"+customer,null,200).path("entries").size()).isEqualTo(4);
         call(other,"GET","/mall/records/export",null,403);
         for(var result:call(founder,"GET","/mall/records/export",null,200)){
             var cells=result.path("cells");
             if(!cells.get(7).asText().equals("dispatch77")) continue;
             assertThat(cells.size()).isEqualTo(20);
+            assertThat(result.path("reimport").get(1).asText()).isEqualTo("member77");
+            assertThat(result.path("reimport").get(3).asText()).isEqualTo(day.toString());
             assertThat(result.path("missing").size()).isZero();
             assertThat(cells.get(13).asText()).isEqualTo("SF000777");
             assertThat(cells.get(4).asText()).isEqualTo("5.00");

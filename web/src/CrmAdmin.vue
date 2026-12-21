@@ -93,7 +93,7 @@ function importCsv(apply) {
     const rows = mallRows.value;
     let content = csv.value;
     if (rows.length) {
-      if (!mallOwner.value) throw new Error('请选择这批订单的负责人。');
+      if (!mallOwner.value && rows.some(row => !row.originalOwner)) throw new Error('请选择这批订单的负责人。');
       const draft = mallImportRows(rows, mallOwner.value);
       if (draft.issues.length) {
         importResult.value = { ready: false, rows: draft.issues };
@@ -332,7 +332,7 @@ onMounted(() => activate(tab.value));
         <label>商城订单文件 <input type="file" accept=".xlsx,.csv" :disabled="busy" @change="readOrders"></label>
         <template v-if="mallRows.length">
           <div class="crm-actions">
-            <label>订单负责人<select v-model="mallOwner" :disabled="busy" @change="importResult = null"><option :value="null">请选择</option>
+            <label v-if="mallRows.some(row => !row.originalOwner)">订单负责人<select v-model="mallOwner" :disabled="busy" @change="importResult = null"><option :value="null">请选择</option>
               <option v-for="m in members" :key="m.id" :value="m.id">{{ m.name }}（{{ m.id }}）</option></select></label>
             <span>共 {{ mallRows.length }} 条订单</span>
           </div>
@@ -347,7 +347,7 @@ onMounted(() => activate(tab.value));
           </details>
         </div>
         <div class="crm-actions">
-          <button class="button secondary" :disabled="busy || (!csv && !(mallRows.length && mallOwner))" @click="importCsv(false)">预览订单</button>
+          <button class="button secondary" :disabled="busy || (!csv && !(mallRows.length && (mallOwner || mallRows.every(row => row.originalOwner))))" @click="importCsv(false)">预览订单</button>
           <button class="button primary" :disabled="busy || !importResult?.ready || importResult.committed || importResult.alreadyImported" @click="importCsv(true)">确认导入</button>
         </div>
         <div v-if="importResult" class="table-scroll">

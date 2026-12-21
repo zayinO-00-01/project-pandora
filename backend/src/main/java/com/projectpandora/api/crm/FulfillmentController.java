@@ -26,7 +26,7 @@ class FulfillmentController {
                  String address,String phone,String memo,long discount,long deduction,int units,long reversed) {}
     record Draw(long serviceId,int roundNo,String outcome) {}
     record Summary(List<Entry> entries,List<Draw> draws,long visits,long misses,long saved,long availableCashbackCents,List<Long> assigned) {}
-    record ExportRow(List<String> cells,List<String> missing) {}
+    record ExportRow(List<String> cells,List<String> missing,List<String> reimport) {}
 
     private Order order(Scope s,long id) {
         return db.one(Order.class,"SELECT * FROM crm_orders WHERE id=? AND product='GENERAL'",id)
@@ -247,7 +247,9 @@ class FulfillmentController {
                 """,o.customerId(),o.paidOn())>0) cells.set(2,"");
             for(int i=1;i<20;i++) if(cells.get(i).isBlank()) missing.add(""+(char)('A'+i));
             if(missing.isEmpty()) cells.set(0,""+(++seq));
-            rows.add(new ExportRow(cells,missing));
+            var reimport=List.of(o.externalNumber(),o.memberNumber(),Long.toString(o.ownerId()),
+                Objects.toString(o.paidOn(),""),Objects.toString(o.lastRefundOn(),""),yuan(o.refundedCents()));
+            rows.add(new ExportRow(cells,missing,reimport));
         }
         return rows;
     }
