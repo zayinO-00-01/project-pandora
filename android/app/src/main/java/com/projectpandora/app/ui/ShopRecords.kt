@@ -38,7 +38,7 @@ internal data class RecordStep(val orderId:Long,val stage:String,val actor:Strin
     val discount:Long,val deduction:Long,val units:Int,val reversed:Long=0)
 internal data class Drawing(val serviceId:Long,val roundNo:Int,val outcome:String)
 internal data class ShopSummary(val entries:List<RecordStep>,val draws:List<Drawing>,val visits:Long,val misses:Long,val saved:Long,val assigned:List<Long>)
-internal data class CheckedRow(val cells:List<String>,val missing:List<String>)
+internal data class CheckedRow(val cells:List<String>,val missing:List<String>,val reimport:List<String>?=null)
 private fun money(v:Long)="¥ "+BigDecimal.valueOf(v,2).toPlainString()
 private val tones=listOf(Color(0xff495b65),Color(0xff195750),Color(0xff805230))
 private const val records="/mall/records/"

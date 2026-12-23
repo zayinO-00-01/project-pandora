@@ -25,8 +25,8 @@ class FulfillmentController {
     record Entry(long orderId,String stage,String actor,LocalDateTime happened,String detail,String reference,
                  String address,String phone,String memo,long discount,long deduction,int units,long reversed) {}
     record Draw(long serviceId,int roundNo,String outcome) {}
-    record Summary(List<Entry> entries,List<Draw> draws,long visits,long misses,long saved,List<Long> assigned) {}
-    record ExportRow(List<String> cells,List<String> missing) {}
+    record Summary(List<Entry> entries,List<Draw> draws,long visits,long misses,long saved,long availableCashbackCents,List<Long> assigned) {}
+    record ExportRow(List<String> cells,List<String> missing,List<String> reimport) {}
 
     private Order order(Scope s,long id) {
         return db.one(Order.class,"SELECT * FROM crm_orders WHERE id=? AND product='GENERAL'",id)
@@ -79,6 +79,7 @@ class FulfillmentController {
         var m=membership(customer,today());
         return new Summary(entries(s,customer),draws,visits(customer,now()),misses(customer,now()),
             m==null?0:saved(customer,now(),m.paidOn()),
+            wallet(customer,today(),0).available(),
             db.values(Long.class,"SELECT id FROM crm_orders WHERE customer_id=? AND product='GENERAL' AND (owner_id=? OR ?=1)",
                 customer,s.id(),s.founder()?1:0));
     }
@@ -134,6 +135,7 @@ class FulfillmentController {
                 if(!at.toLocalDate().equals(o.paidOn())) throw bad("支付时间须与订单支付日期一致");
                 if(o.orderAmountCents()==null || discount<0 || deduction<0 || discount>MAX_CENTS || deduction>MAX_CENTS ||
                    o.totalCents()+discount+deduction!=o.orderAmountCents()) throw bad("请核对原订单金额、会员优惠、返现抵扣与实付");
+                if(deduction>0) deduct(o,deduction);
                 if(discount>0 && membership(o.customerId(),o.paidOn())==null) throw bad("请先核对付款时的会员资格");
             }
             case "领货" -> {
@@ -152,6 +154,51 @@ class FulfillmentController {
             """,o.id(),in.stage(),actor,at,detail,ref,address,phone,memo,discount,deduction,units);
         db.audit(s.id(),"SHOP_STEP",o.id()+"/"+in.stage());
         return new Entry(o.id(),in.stage(),actor,at,detail,ref,address,phone,memo,discount,deduction,units,0);
+    }
+
+    record Allocation(long sourceOrder, long targetOrder, long cents, long totalCents, long refundedCents) {}
+    record Wallet(Map<Long,Long> sources, long available) {}
+
+    // Refunds return the original allocation. Round once per target, not once per source.
+    private long retained(long amount, long paid, long refunded) {
+        if (refunded==0) return amount;
+        return amount - BigDecimal.valueOf(amount).multiply(BigDecimal.valueOf(refunded))
+            .divide(BigDecimal.valueOf(paid),0,java.math.RoundingMode.DOWN).longValueExact();
+    }
+    private Wallet wallet(long customer, LocalDate through, long exclude) {
+        var credits=new LinkedHashMap<Long,Long>();
+        for(var o:db.rows(Order.class,"""
+            SELECT * FROM crm_orders WHERE customer_id=? AND paid_on<=? AND id<>? AND cashback_cents>0
+            ORDER BY paid_on,id
+            """,customer,through,exclude)) {
+            credits.put(o.id(),retained(o.cashbackCents(),o.totalCents(),o.refundedCents()));
+        }
+        long target=0, running=0;
+        for(var a:db.rows(Allocation.class,"""
+            SELECT a.source_order,a.target_order,a.cents,o.total_cents,o.refunded_cents
+            FROM crm_cashback_allocations a JOIN crm_orders o ON o.id=a.target_order
+            WHERE o.customer_id=? ORDER BY a.target_order,a.source_order
+            """,customer)) {
+            if(target!=a.targetOrder()) { running=0; target=a.targetOrder(); }
+            long used=retained(running+a.cents(),a.totalCents(),a.refundedCents())
+                    -retained(running,a.totalCents(),a.refundedCents());
+            running+=a.cents();
+            credits.merge(a.sourceOrder(),-used,Long::sum);
+        }
+        // Refunded or corrected sources can leave debt; never spend through it.
+        return new Wallet(credits,Math.max(0,credits.values().stream().mapToLong(Long::longValue).sum()));
+    }
+    private void deduct(Order order,long amount) {
+        var wallet=wallet(order.customerId(),order.paidOn(),order.id());
+        if(wallet.available()<amount) throw bad("可用返现不足，请核对来源订单及退款记录");
+        for(var source:wallet.sources().entrySet()) {
+            long part=Math.min(source.getValue(),amount);
+            if(part<=0) continue;
+            db.write("INSERT INTO crm_cashback_allocations(source_order,target_order,cents) VALUES(?,?,?)",
+                source.getKey(),order.id(),part);
+            amount-=part;
+            if(amount==0) break;
+        }
     }
 
     record Reversal(long orderId,long cents) {}
@@ -200,7 +247,9 @@ class FulfillmentController {
                 """,o.customerId(),o.paidOn())>0) cells.set(2,"");
             for(int i=1;i<20;i++) if(cells.get(i).isBlank()) missing.add(""+(char)('A'+i));
             if(missing.isEmpty()) cells.set(0,""+(++seq));
-            rows.add(new ExportRow(cells,missing));
+            var reimport=List.of(o.externalNumber(),o.memberNumber(),Long.toString(o.ownerId()),
+                Objects.toString(o.paidOn(),""),Objects.toString(o.lastRefundOn(),""),yuan(o.refundedCents()));
+            rows.add(new ExportRow(cells,missing,reimport));
         }
         return rows;
     }
