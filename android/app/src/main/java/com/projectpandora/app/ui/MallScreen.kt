@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
 import com.projectpandora.app.R
 import com.projectpandora.app.data.CrmCustomer
+import com.projectpandora.app.data.CrmOrder
 import com.projectpandora.app.data.Session
 import com.projectpandora.app.data.ApiClient
 import com.projectpandora.app.data.ApiException
@@ -38,6 +39,8 @@ private val corners=RoundedCornerShape(14.dp)
     Column(Modifier.fillMaxWidth().background(ivory,corners).border(1.dp,Color(0x25245449),corners).padding(14.dp),
         verticalArrangement=Arrangement.spacedBy(7.dp),content=content)
 }
+private fun mallMoney(cents:Long)="¥ "+java.math.BigDecimal.valueOf(cents,2).toPlainString()
+
 @Composable private fun HeadingMall(title:String) { Text(title,fontWeight=FontWeight.Bold,fontSize=18.sp,color=pine) }
 @Composable private fun Strip(options:List<String>,active:String,select:(String)->Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -61,25 +64,27 @@ private val corners=RoundedCornerShape(14.dp)
     return address
 }
 
-@Composable internal fun MallScreen(session:Session,customer:CrmCustomer?=null,direct:Boolean=false,exit:()->Unit) {
-    key(session,customer?.id) { ConnectedMall(session,customer,direct,exit) }
+@Composable internal fun MallScreen(session:Session,customer:CrmCustomer?=null,direct:Boolean=false,rebateOrders:List<CrmOrder> = emptyList(),orderContent:(@Composable ()->Unit)?=null,exit:()->Unit) {
+    key(session,customer?.id) { ConnectedMall(session,customer,direct,rebateOrders,orderContent,exit) }
 }
 
-@Composable private fun ConnectedMall(session:Session,customer:CrmCustomer?,direct:Boolean,exit:()->Unit) {
+@Composable private fun ConnectedMall(session:Session,customer:CrmCustomer?,direct:Boolean,rebateOrders:List<CrmOrder>,orderContent:(@Composable ()->Unit)?,exit:()->Unit) {
     val context=LocalContext.current
     val founder=session.role=="FOUNDER"
     val api=remember { ApiClient(session.server) }
     val scope=rememberCoroutineScope()
+    val cashbackMode=direct && customer!=null
+    val homePage=if(cashbackMode) "线上商城" else "积分商城"
     val buyer=customer?.name ?: session.displayName?.ifBlank {null} ?: session.username
     val gson=remember { Gson() }
     val prefs=remember { context.getSharedPreferences("mall-outbox",0) }
     val account="${UUID.nameUUIDFromBytes(session.server.toByteArray())}:${session.userId}:${customer?.id ?: "personal"}"
-    var pending by remember {mutableStateOf(prefs.getString(account,null)?.let {gson.fromJson(it,MallWrite::class.java)})}
+    var pending by remember {mutableStateOf(prefs.getString(account,null)?.takeUnless { cashbackMode }?.let {gson.fromJson(it,MallWrite::class.java)})}
     var snapshot by remember {mutableStateOf<MallWallet?>(null)}
     var exporting by remember {mutableStateOf<List<Sale>?>(null)}
     var failure by remember {mutableStateOf<String?>(null)}
     var busy by remember {mutableStateOf(false)}
-    var page by remember { mutableStateOf(if(customer!=null && !direct) "收货地址" else "积分商城") }
+    var page by remember { mutableStateOf(if(customer!=null && !direct) "收货地址" else homePage) }
     var addressEntry by remember { mutableStateOf(customer!=null && !direct) }
     var editing by remember { mutableIntStateOf(-1) }
     fun load(write:MallWrite?=null,destination:String?=null) {
@@ -94,7 +99,7 @@ private val corners=RoundedCornerShape(14.dp)
                 if(destination=="订单导出") {
                     exporting=withContext(Dispatchers.IO){api.mallExport(session)}
                 } else {
-                    val updated=withContext(Dispatchers.IO){api.mall(session,customer?.id,write)}
+                    val updated=withContext(Dispatchers.IO){api.mall(session,customer?.id?.takeIf { !cashbackMode || founder },write)}
                     snapshot=updated
                     if(pending!=null && (write==pending || updated.orders.any {it.requestId==pending?.requestId})) {
                         prefs.edit().remove(account).apply();pending=null
@@ -116,7 +121,7 @@ private val corners=RoundedCornerShape(14.dp)
     if(wallet==null) {
         BackHandler {exit()}
         Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            SmallBackButton(onClick=exit)
+            Row(verticalAlignment=Alignment.CenterVertically) { SmallBackButton(onClick=exit); HeadingMall(page) }
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             failure?.let {Text(it);ActionMall("重试",!busy){load()}}
         }
@@ -124,7 +129,7 @@ private val corners=RoundedCornerShape(14.dp)
     }
     val gifts=wallet.gifts
     LaunchedEffect(wallet.orders) {
-        while(wallet.frozen>0) {delay(15000);if(!busy && failure==null && page in listOf("积分商城","我的订单","积分明细"))load()}
+        while(!cashbackMode && wallet.frozen>0) {delay(15000);if(!busy && failure==null && page in listOf("积分商城","我的订单","积分明细"))load()}
     }
     var fromCheckout by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf("全部") }
@@ -141,11 +146,11 @@ private val corners=RoundedCornerShape(14.dp)
     fun back() { if(busy)return
         failure=null
         when(page) {
-        "积分商城" -> exit()
+        homePage -> exit()
         "确认订单" -> page="商品详情"
         "编辑地址" -> page="收货地址"
-        "收货地址" -> if(fromCheckout) page="确认订单" else if(addressEntry) exit() else page="积分商城"
-        else -> page="积分商城"
+        "收货地址" -> if(fromCheckout) page="确认订单" else if(addressEntry) exit() else page=homePage
+        else -> page=homePage
     } }
     BackHandler { back() }
     val sheet=remember { BitmapFactory.decodeResource(context.resources,R.drawable.mall_goods) }
@@ -154,9 +159,9 @@ private val corners=RoundedCornerShape(14.dp)
     Column(Modifier.fillMaxSize().then(windowMotion(page)).padding(horizontal=12.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             SmallBackButton(onClick={back()}); HeadingMall(page); Spacer(Modifier.weight(1f))
-            if(page=="积分商城" || page=="我的订单") TextButton({load()},enabled=!busy) {Text("刷新")}
-            if(founder && page=="积分商城") TextButton({load(destination="订单导出")},enabled=!busy) { Text("导出订单") }
-            if(customer==null && page=="收货地址" && !fromCheckout) TextButton({addressEntry=false;page="积分商城"},enabled=!busy) {Text("积分商城 ›")}
+            if(page==homePage || (page=="我的订单" && !cashbackMode)) TextButton({load()},enabled=!busy) {Text("刷新")}
+            if(!cashbackMode && founder && page==homePage) TextButton({load(destination="订单导出")},enabled=!busy) { Text("导出订单") }
+            if(customer==null && page=="收货地址" && !fromCheckout) TextButton({addressEntry=false;page=homePage},enabled=!busy) {Text("$homePage ›")}
         }
         Text(buyer,color=clay,fontSize=12.sp)
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -173,7 +178,18 @@ private val corners=RoundedCornerShape(14.dp)
         key(page) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 when(page) {
-                    "积分商城" -> {
+                    homePage -> {
+                        if(cashbackMode) {
+                            val total=customerCashbackRecords(rebateOrders).sumOf { it.cashbackCents ?: 0L }
+                            Column(Modifier.fillMaxWidth().background(pine,corners).clickable { page="返现明细" }.padding(18.dp)) {
+                                Text("客户返现累计　　明细 ›",color=ivory)
+                                Text(mallMoney(total),fontSize=32.sp,fontWeight=FontWeight.Bold,color=ivory)
+                            }
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
+                                if(founder) TextButton({page="收货地址"}) { Text("收货地址") }
+                                TextButton({page="我的订单"}) { Text("客户订单") }
+                            }
+                        } else {
                         Column(Modifier.fillMaxWidth().background(pine,corners).clickable {page="积分明细"}.padding(18.dp)) {
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("可用积分",color=ivory); Text("明细 ›",color=ivory) }
                             Text("%,d".format(wallet.available),fontSize=34.sp,fontWeight=FontWeight.Bold,color=ivory)
@@ -182,6 +198,7 @@ private val corners=RoundedCornerShape(14.dp)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
                             listOf("积分明细","收货地址","我的订单").forEach { dest -> TextButton({fromCheckout=false;page=dest}) { Text(dest) } }
                         }
+                        }
                         Strip(listOf("全部","粮油日用","商务礼遇","数码"),category){category=it}
                         gifts.indices.filter { category=="全部" || gifts[it].category==category }.chunked(2).forEach { pair ->
                             Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -189,15 +206,23 @@ private val corners=RoundedCornerShape(14.dp)
                                     Column(Modifier.weight(1f).background(ivory,corners).clickable {index=i;qty=1;mixed=false;page="商品详情"}.padding(9.dp)) {
                                         Image(photos[g.id-1],g.name,Modifier.fillMaxWidth().aspectRatio(1f))
                                         Text(g.name,fontWeight=FontWeight.Bold)
-                                        Text("${g.points} 积分",color=clay,fontWeight=FontWeight.Bold)
+                                        Text(if(cashbackMode) "¥${g.price}" else "${g.points} 积分",color=clay,fontWeight=FontWeight.Bold)
                                         Text("库存 ${g.stock}",fontSize=12.sp,color=pine)
-                                        if(wallet.demo) Text("或 ${g.mixed} 分 + ¥${g.cash}",fontSize=12.sp,color=pine)
+                                        if(!cashbackMode && wallet.demo) Text("或 ${g.mixed} 分 + ¥${g.cash}",fontSize=12.sp,color=pine)
                                     }
                                 }; if(pair.size==1) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
                     "商品详情", "确认订单" -> {
+                        if(cashbackMode) {
+                            Panel {
+                                Image(photos[gift.id-1],gift.name,Modifier.height(205.dp).align(Alignment.CenterHorizontally))
+                                HeadingMall(gift.name)
+                                Text("¥${gift.price} / 件　库存 ${gift.stock}")
+                            }
+                            ActionMall("查看客户订单"){page="我的订单"}
+                        } else {
                         val checkout=page=="确认订单"
                         Panel {
                             Image(photos[gift.id-1],gift.name,Modifier.height(if(checkout) 96.dp else 205.dp).align(Alignment.CenterHorizontally))
@@ -229,6 +254,7 @@ private val corners=RoundedCornerShape(14.dp)
                                     delivery=if(physical) address else null),"我的订单")
                             }
                         }
+                    }
                     }
                     "收货地址" -> {
                         if(customer!=null) Text("客户档案 · ${customer.name}")
@@ -262,6 +288,15 @@ private val corners=RoundedCornerShape(14.dp)
                                 if(fromCheckout) "确认订单" else "收货地址")
                         }
                     }
+                    "返现明细" -> {
+                        val rebates=customerCashbackRecords(rebateOrders)
+                        if(rebates.isEmpty()) Text("暂无返现记录",Modifier.inkReadingSurface().padding(12.dp))
+                        rebates.forEach { order -> Panel {
+                            HeadingMall(mallMoney(order.cashbackCents ?: 0L))
+                            Text("订单 ${order.number} · ${crmTime(order.orderedAt)}")
+                            Text(order.description.orEmpty())
+                        } }
+                    }
                     "积分明细" -> {
                         HeadingMall("可用 ${wallet.available} 分 · 冻结 ${wallet.frozen} 分")
                         Text("商城兑换不重复积分，取消或超时释放冻结积分，退款退回原积分。")
@@ -280,7 +315,7 @@ private val corners=RoundedCornerShape(14.dp)
                             Text("可用 %+d 分    冻结 %+d 分".format(item.delta,item.held),color=pine)
                         } }
                     }
-                    "我的订单" -> {
+                    "我的订单" -> if(cashbackMode) { orderContent?.invoke() } else {
                         if(wallet.orders.isEmpty()) Text("暂无订单")
                         wallet.orders.forEach { s -> Panel {
                             HeadingMall("${s.gift} × ${s.count} · ${s.state}")

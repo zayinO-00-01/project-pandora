@@ -57,7 +57,7 @@ private const val records="/mall/records/"
     }
 }
 
-@Composable internal fun MembershipPanel(session:Session,api:ApiClient,customer:CrmCustomer,orders:List<CrmOrder>,current:RosterEntry?,services:List<CrmService>) {
+@Composable internal fun MembershipPanel(session:Session,api:ApiClient,customer:CrmCustomer,orders:List<CrmOrder>,current:RosterEntry?,services:List<CrmService>,onOpenMall:()->Unit) {
     val level=(current?.level ?: 1).coerceIn(1,3)
     var guide by remember(customer.id) { mutableStateOf(false) }
     val palette=when(level) {
@@ -69,7 +69,7 @@ private const val records="/mall/records/"
     val foil=if(level==1) Color(0xFF78522F) else Color(0xFFFFDDA0)
     val shape=RoundedCornerShape(18.dp)
     Column(Modifier.fillMaxWidth().padding(top=22.dp,bottom=14.dp)) {
-        Surface(onClick={guide=!guide}, shape=shape, shadowElevation=6.dp,
+        Surface(onClick=onOpenMall, shape=shape, shadowElevation=6.dp,
             color=palette.first(),contentColor=ink,
             border=BorderStroke(0.8.dp,Brush.linearGradient(listOf(foil.copy(.6f),foil.copy(.08f),foil.copy(.4f))))) {
             Column(Modifier.fillMaxWidth().background(Brush.linearGradient(palette))
@@ -96,6 +96,11 @@ private const val records="/mall/records/"
                         Spacer(Modifier.height(5.dp))
                         Text(tierName(level)+(current?.expiresOn?.let{"  ·  $it 到期"} ?: ""),
                             color=ink,style=MaterialTheme.typography.bodyMedium)
+                        if (customer.annualPurchased) {
+                            Spacer(Modifier.height(5.dp))
+                            Text(customer.annualCardLevel?.let { "演出年卡 · L$it" } ?: "演出年卡 · 等级未登记",
+                                color=foil,style=MaterialTheme.typography.labelLarge)
+                        }
                     }
                     Box(Modifier.size(52.dp).background(foil.copy(.09f),CircleShape)
                         .border(1.dp,foil.copy(.86f),CircleShape).padding(4.dp)
@@ -119,10 +124,13 @@ private const val records="/mall/records/"
                         remaining!=null && quota!=null -> "沙龙 / 参访　余 $remaining / $quota 次"
                         else -> "沙龙 / 参访共享权益"
                     },Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-                    Text(if(guide)"收起对比  ⌃" else "等级对比  ›",color=foil,style=MaterialTheme.typography.labelLarge)
+                    Text("进入线上商城  ›",color=foil,style=MaterialTheme.typography.labelLarge)
                 }
                 Spacer(Modifier.height(8.dp))
             }
+        }
+        TextButton(onClick={guide=!guide},modifier=Modifier.align(Alignment.End)) {
+            Text(if(guide) "收起等级对比" else "等级对比")
         }
         androidx.compose.animation.AnimatedVisibility(visible=guide) {
             Surface(Modifier.fillMaxWidth().padding(top=10.dp),shape=MaterialTheme.shapes.medium) {
@@ -138,14 +146,14 @@ private const val records="/mall/records/"
         }
     }
 
-    ShopRecords(session,api,customer.id,orders.filter{it.product=="GENERAL"},services)
+    ShopRecords(session,api,customer.id,orders.filter{it.product=="GENERAL"},services,onOpenMall=onOpenMall)
 }
 
-@Composable internal fun ShopRecords(session:Session,api:ApiClient,id:Long,orders:List<CrmOrder>,services:List<CrmService>,onlyDraw:Boolean=false) {
+@Composable internal fun ShopRecords(session:Session,api:ApiClient,id:Long,orders:List<CrmOrder>,services:List<CrmService>,onlyDraw:Boolean=false,onOpenMall:(()->Unit)?=null,refreshKey:Int=0) {
     var data by remember(id,session){mutableStateOf<ShopSummary?>(null)}
     var revision by remember {mutableIntStateOf(0)}
     var error by remember {mutableStateOf<String?>(null)}
-    var opened by remember {mutableStateOf(false)}
+
     var busy by remember {mutableStateOf(false)}
     var edit by remember {mutableStateOf<CrmOrder?>(null)}
     var reverse by remember{mutableStateOf<RecordStep?>(null)}
@@ -165,10 +173,11 @@ private const val records="/mall/records/"
             finally {busy=false}
         }
     }
-    LaunchedEffect(id,revision,session){
+    LaunchedEffect(id,revision,refreshKey,session){
+        error=null
         try { data=withContext(Dispatchers.IO){api.mallRequest<ShopSummary>(session,records+id,null,ShopSummary::class.java)} }
         catch(e:CancellationException){throw e}
-        catch(e:Exception){error=e.message}
+        catch(e:Exception){error=e.message ?: "暂时无法读取履约记录"}
     }
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")){uri->
         val valid=export.orEmpty().filter{it.missing.isEmpty()}
@@ -178,22 +187,41 @@ private const val records="/mall/records/"
             export=null
         }
     }
-    if(error!=null && edit==null && draw==null) TextButton(onClick={error=null;revision++}){Text("$error · 重试")}
-    val stats=data?:return
+    if(onOpenMall!=null) {
+        Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surface) {
+            Column(Modifier.padding(12.dp)) {
+                data?.let { stats ->
+                    Text("本期已省 ${money(stats.saved)}　参与 ${stats.visits} 次　未中奖 ${stats.misses} 次",
+                        style=MaterialTheme.typography.bodyMedium)
+                }
+                TextButton(onClick=onOpenMall) { Text("线上商城 · ${orders.size} 笔 ›") }
+            }
+        }
+        return
+    }
+    val stats=data
+    if(error!=null && edit==null && draw==null && reverse==null) {
+        Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(12.dp)) {
+            TextButton(onClick={revision++},enabled=!busy) { Text("履约记录加载或操作失败 · $error · 重试") }
+        }
+    } else if(stats==null) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
     if(onlyDraw) {
+        if(stats==null) return
         TextButton(onClick={draw=services.first()}){Text("登记活动抽奖结果 ›")}
     } else {
         Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(12.dp)){
             Column(Modifier.fillMaxWidth().padding(12.dp)){
-                Text("本期已省 ${money(stats.saved)}　参与 ${stats.visits} 次　未中奖 ${stats.misses} 次",style=MaterialTheme.typography.bodyMedium)
+                stats?.let { Text("本期已省 ${money(it.saved)}　参与 ${it.visits} 次　未中奖 ${it.misses} 次",style=MaterialTheme.typography.bodyMedium) }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                    TextButton(onClick={opened=!opened}){Text(if(opened)"收起商城" else "线上商城 · ${orders.size} 笔 ›")}
+                    Text("订单 · ${orders.size} 笔",Modifier.align(Alignment.CenterVertically))
                     if(session.role=="FOUNDER") TextButton(enabled=!busy,onClick={runJob{
                         export=withContext(Dispatchers.IO){api.mallRequest<Array<CheckedRow>>(session,records+"export",null,Array<CheckedRow>::class.java).toList()}
                     }}){Text("全店导出")}
                 }
                 if(notice.isNotEmpty())Text(notice)
-                if(opened){
+                Column {
                     if(orders.isEmpty())Text("暂无商城订单")
                     var filter by remember{mutableStateOf("全部")}
                     val stages=listOf("待核对","待领货","待寄件","已寄出","已签收")
@@ -201,12 +229,13 @@ private const val records="/mall/records/"
                         (listOf("全部","待付款","已退款")+stages).forEach{value->FilterChip(filter==value,{filter=value},{Text(value)})}
                     }
                     orders.forEach { o->
-                        val history=stats.entries.filter{it.orderId==o.id}
+                        val history=stats?.entries.orEmpty().filter{it.orderId==o.id}
                         val status=when{
                             o.status=="REFUNDED"->"已退款"
                             o.paidCents==null->"待付款"
+                            stats==null->"履约状态暂不可用"
                             o.id !in stats.assigned->"仅查看订单"
-                            else->stages[history.size]
+                            else->stages.getOrElse(history.size) { "履约状态待核对" }
                         }
                         if(filter!="全部" && status!=filter)return@forEach
                         HorizontalDivider()
@@ -227,9 +256,9 @@ private const val records="/mall/records/"
                         }
                         val next=listOf("核对订单","登记领货","登记寄件","登记签收").getOrNull(history.size)
                         if(o.status=="REFUNDED")Text("已退款")
-                        else if(next!=null && o.paidCents!=null && o.id in stats.assigned)TextButton(onClick={edit=o;error=null}){Text(next+" ›")}
+                        else if(next!=null && o.paidCents!=null && o.id in stats?.assigned.orEmpty())TextButton(onClick={edit=o;error=null}){Text(next+" ›")}
                     }
-                    services.filter{it.status=="COMPLETED" && (session.role=="FOUNDER" || it.owner.id==session.userId)}.forEach{ service->
+                    services.filter{stats!=null && it.status=="COMPLETED" && (session.role=="FOUNDER" || it.owner.id==session.userId)}.forEach{ service->
                         TextButton(onClick={draw=service}){Text(crmTime(service.actualAt)+" · 活动抽奖记录 ›")}
                     }
                 }
@@ -269,13 +298,13 @@ private const val records="/mall/records/"
                 draw=null;revision++
             }
         }){
-            stats.draws.filter{it.serviceId==service.id}.forEach{Text("第 ${it.roundNo} 轮　${it.outcome}")}
+            stats?.draws.orEmpty().filter{it.serviceId==service.id}.forEach{Text("第 ${it.roundNo} 轮　${it.outcome}")}
             OutlinedTextField(round,{round=it.filter(Char::isDigit).take(3)},label={Text("轮次 · 相同轮次覆盖原结果")})
             listOf("中奖","未中奖","待开奖","无抽奖").forEach{option->FilterChip(result==option,{result=option},{Text(option)})}
         }
     }
     edit?.let { order->
-        val stage=listOf("核对","领货","寄件","签收")[stats.entries.count{it.orderId==order.id}]
+        val stage=listOf("核对","领货","寄件","签收")[stats?.entries.orEmpty().count{it.orderId==order.id}]
         StepForm(order,stage,busy,error,{edit=null;error=null}){input->runJob{
             withContext(Dispatchers.IO){api.mallRequest<RecordStep>(session,records+"step",input,RecordStep::class.java)}
             edit=null;revision++

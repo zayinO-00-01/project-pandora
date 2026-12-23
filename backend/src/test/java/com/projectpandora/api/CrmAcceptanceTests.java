@@ -98,8 +98,25 @@ class CrmAcceptanceTests {
         var order=crm(founder,"GET","/customers/"+customer+"/orders",null,200).get(0);
         assertThat(order.path("cashbackCents").asLong()).isEqualTo(890);
         assertThat(order.path("paidCents").asLong()).isEqualTo(10000);
+        String cashback="/orders/"+order.path("id").asLong()+"/cashback";
+        crm(founder,"PUT",cashback,Map.of("cents",10001),400);
+        assertThat(crm(founder,"PUT",cashback,Map.of("cents",1250),200).path("cashbackCents").asLong()).isEqualTo(1250);
+        assertThat(crm(founder,"GET","/customers/"+customer+"/orders",null,200).get(0).path("cashbackCents").asLong()).isEqualTo(1250);
         assertThat(crm(founder,"POST","/admin/imports",Map.of("csv",header+row+",120","apply",true),200).path("committed").asBoolean()).isFalse();
     }
+    @Test void completingSalonAndVisitUsesTheSharedMembershipQuotaOnce() throws Exception {
+        var founder=user("shared-quota-founder",Role.FOUNDER,null);
+        long customer=companyFor(founder,"SharedQuota","19900008001");
+        String orders="/customers/"+customer+"/orders";
+        assertThat(crm(founder,"GET",orders,null,200).get(0).path("remaining").asInt()).isEqualTo(6);
+        long salon=complete(founder,customer,"SALON");
+        complete(founder,customer,"VISIT");
+        crm(founder,"PUT","/services/"+salon+"/status",Map.of("status","COMPLETED"),409);
+        var membership=crm(founder,"GET",orders,null,200).get(0);
+        assertThat(membership.path("remaining").asInt()).isEqualTo(4);
+        assertThat(membership.path("uses").size()).isEqualTo(2);
+    }
+
     @Test void serviceNotesRequireAnAuthorizedHostAndServerAuthorship() throws Exception {
         var founder=user("note-founder",Role.FOUNDER,null);
         var host=user("note-host",Role.STAFF,founder);
@@ -159,9 +176,29 @@ class CrmAcceptanceTests {
         var child=new HashMap<>(company("下级公司","18911112001"));
         child.put("parentId",parent);
         child.put("annualPurchased",true);
+        child.put("annualCardLevel",4);
+        crm(founder,"POST","/customers",child,400);
+        child.put("annualCardLevel",2);
         var saved=crm(founder,"POST","/customers",child,201);
         assertThat(saved.path("parentId").asLong()).isEqualTo(parent);
         assertThat(saved.path("annualPurchased").asBoolean()).isTrue();
+        assertThat(saved.path("annualCardLevel").asInt()).isEqualTo(2);
+        long childId=saved.path("id").asLong();
+        String customerPath="/customers/"+childId;
+        String check=customerPath+"/admission?kind=SHOW&day="+LocalDate.now(ZONE)+"&showLevel=3&cardType=THEATRE";
+        assertThat(crm(founder,"GET",check,null,200).path("reason").asText()).contains("年卡等级不足");
+        var show=new HashMap<>(service(childId,"SHOW"));
+        show.put("showLevel",3);
+        crm(founder,"POST","/services",show,400);
+        child.put("annualCardLevel",3);
+        assertThat(crm(founder,"PUT",customerPath,child,200).path("annualCardLevel").asInt()).isEqualTo(3);
+        assertThat(crm(founder,"GET",customerPath,null,200).at("/customer/annualCardLevel").asInt()).isEqualTo(3);
+        assertThat(crm(founder,"GET",check,null,200).path("reason").asText()).isEmpty();
+        long showId=crm(founder,"POST","/services",show,201).at("/service/id").asLong();
+        crm(founder,"POST","/services",service(childId,"VISIT"),400);
+        child.put("annualCardLevel",1);
+        crm(founder,"PUT",customerPath,child,200);
+        crm(founder,"PUT","/services/"+showId+"/status",Map.of("status","COMPLETED"),400);
         var loop=new HashMap<>(company("上级公司","18911112000"));
         loop.put("parentId",saved.path("id").asLong());
         crm(founder,"PUT","/customers/"+parent,loop,400);

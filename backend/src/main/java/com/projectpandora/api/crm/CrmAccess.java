@@ -82,7 +82,7 @@ class CrmAccess {
         var me = access.currentUser();
         var permissions = me.getRole() == Role.ADMIN ? Set.<String>of() : permissions(me.getId());
         boolean revenue = me.getRole() == Role.FOUNDER || permissions.contains(FINANCE) || permissions.contains(REVENUE);
-        return new Capabilities(me.getRole() == Role.ADMIN, revenue, permissions, 1);
+        return new Capabilities(me.getRole() == Role.ADMIN, revenue, permissions, 2);
     }
     List<Member> members() {
         var scope = business();

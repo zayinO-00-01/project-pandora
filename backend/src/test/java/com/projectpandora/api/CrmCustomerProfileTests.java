@@ -53,7 +53,7 @@ class CrmCustomerProfileTests {
             "email", "test@example.com", "cooperation", "POTENTIAL");
         var input = new HashMap<String, String>(base);
         input.putAll(fields);
-        assertThat(call(founder, "GET", "/capabilities", null, 200).path("customerProfileVersion").asInt()).isEqualTo(1);
+        assertThat(call(founder, "GET", "/capabilities", null, 200).path("customerProfileVersion").asInt()).isEqualTo(2);
         long id = call(founder, "POST", "/customers", input, 201).path("id").asLong();
         String path = "/customers/" + id;
         call(founder, "PUT", path, base, 200); // Older clients omit the new fields.

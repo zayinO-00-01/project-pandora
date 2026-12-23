@@ -132,6 +132,10 @@ class CrmController {
         commerce.correctService(id, input);
         return Map.of("message", "已更正");
     }
+    @PutMapping("/orders/{id}/cashback")
+    public CrmCommerce.OrderView cashback(@PathVariable long id, @RequestBody CrmCommerce.Cashback input) {
+        return commerce.cashback(id,input);
+    }
     @PostMapping("/orders/{id}/uses")
     public CrmCommerce.OrderView use(@PathVariable long id, @RequestBody Use input) {
         if (input.serviceId() == null) throw bad("请选择已完成的观演服务");

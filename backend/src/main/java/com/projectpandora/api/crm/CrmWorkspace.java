@@ -28,18 +28,18 @@ class CrmWorkspace {
     }
 
     record CustomerInput(String kind, String name, String contactName, String phone, String companyName, String gender,
-                         String jobTitle, String idNumber, String email, String cooperation, Long parentId, Boolean annualPurchased) {
+                         String jobTitle, String idNumber, String email, String cooperation, Long parentId, Boolean annualPurchased, Integer annualCardLevel) {
         CustomerInput(String kind, String name, String contactName, String phone) {
-            this(kind, name, contactName, phone, null, null, null, null, null, null, null, null);
+            this(kind, name, contactName, phone, null, null, null, null, null, null, null, null, null);
         }
     }
     record Customer(long id, String kind, String name, String contactName, String phone, long createdBy,
                     LocalDateTime createdAt, String companyName, String gender, String jobTitle,
-                    String idNumber, String email, String cooperation, Long parentId, boolean annualPurchased) {}
+                    String idNumber, String email, String cooperation, Long parentId, boolean annualPurchased, Integer annualCardLevel) {}
     record CustomerView(long id, String kind, String name, String contactName, String phone,
                         boolean editable, boolean canRegisterService, LocalDateTime createdAt, String companyName,
                         String gender, String jobTitle, String idNumber, String email, String cooperation,
-                        Set<String> allowedFields, LocalDateTime grantEndsAt, Long grantRemainingMillis, Long parentId, boolean annualPurchased) {}
+                        Set<String> allowedFields, LocalDateTime grantEndsAt, Long grantRemainingMillis, Long parentId, boolean annualPurchased, Integer annualCardLevel) {}
     record ServiceInput(Long customerId, String kind, LocalDateTime scheduledAt, String description, Set<Long> participantIds,
                         Set<Long> guestIds, Integer showLevel, String cardType) {
         ServiceInput(Long customer, String kind, LocalDateTime at, String description, Set<Long> people) {
@@ -135,7 +135,7 @@ class CrmWorkspace {
         return new CustomerView(row.id(), row.kind(), row.name(), contact, phone, editable, canRegisterService, row.createdAt(),
             visibleField(fields, "companyName", row.companyName()), row.gender(),
             visibleField(fields, "jobTitle", row.jobTitle()), visibleField(fields, "idNumber", row.idNumber()),
-            visibleField(fields, "email", row.email()), visibleField(fields, "cooperation", row.cooperation()), Set.copyOf(allowed), grantEndsAt, remaining, fields.contains("companyName") ? row.parentId() : null, row.annualPurchased());
+            visibleField(fields, "email", row.email()), visibleField(fields, "cooperation", row.cooperation()), Set.copyOf(allowed), grantEndsAt, remaining, fields.contains("companyName") ? row.parentId() : null, row.annualPurchased(), row.annualPurchased()?row.annualCardLevel():null);
     }
 
     private static String visibleField(Set<String> fields, String key, String value) {
@@ -182,10 +182,13 @@ class CrmWorkspace {
         String phone = optional(input.phone(), 30, "联系电话");
         if (!phone.isEmpty() && (!phone.matches("[0-9+() -]+") || phoneKey(phone).length() < 5))
             throw bad("联系电话格式不正确");
+        if (input.annualCardLevel()!=null &&
+            (input.annualCardLevel()<1 || input.annualCardLevel()>3 || !Boolean.TRUE.equals(input.annualPurchased())))
+            throw bad("请选择有效的年卡等级");
         return new CustomerInput(input.kind(), name, contact, phone, profileField(input.companyName(), 120, "公司"),
             profileField(input.gender(), 16, "性别"), profileField(input.jobTitle(), 120, "职务"),
             profileField(input.idNumber(), 32, "身份证号"), profileField(input.email(), 254, "邮箱"),
-            profileField(input.cooperation(), 32, "合作状态"),input.parentId(),input.annualPurchased());
+            profileField(input.cooperation(), 32, "合作状态"),input.parentId(),input.annualPurchased(),input.annualCardLevel());
     }
     private static String profileField(String value, int max, String label) {
         return value == null ? null : optional(value, max, label);
@@ -252,7 +255,12 @@ class CrmWorkspace {
         }
         if (!clean.kind().equals("COMPANY") && db.number("SELECT COUNT(*) FROM crm_customers WHERE parent_id=?",id)>0)
             throw conflict("请先解除下属档案");
-        if(clean.annualPurchased()!=null) db.write("UPDATE crm_customers SET annual_purchased=? WHERE id=?",clean.annualPurchased(),id);
+        if (Boolean.FALSE.equals(clean.annualPurchased())) {
+            db.write("UPDATE crm_customers SET annual_purchased=FALSE,annual_card_level=NULL WHERE id=?",id);
+        } else if (Boolean.TRUE.equals(clean.annualPurchased())) {
+            db.write("UPDATE crm_customers SET annual_purchased=TRUE,annual_card_level=COALESCE(?,annual_card_level) WHERE id=?",
+                clean.annualCardLevel(),id);
+        }
         return view(scope, visibility(scope), customer(id));
     }
 
@@ -607,7 +615,7 @@ class CrmWorkspace {
         if ((changedCustomer || owner != row.ownerId()) && scope.users().get(owner).getRole() != Role.FOUNDER
             && !canSeeCustomer(owner, customer)) throw bad("请先由创始人给负责人开通此客户的访问权限");
         if (date.equals(row.actualAt()) && text.equals(row.description()) && !changedCustomer && owner == row.ownerId()) return;
-        if ((changedCustomer || !date.equals(row.actualAt())) && db.number("SELECT COUNT(*) FROM crm_card_uses WHERE service_id=?", id) > 0)
+        if ((changedCustomer || !date.equals(row.actualAt())) && db.number("SELECT COUNT(*) FROM crm_card_uses WHERE service_id=? AND (automatic=FALSE OR reversed_at IS NOT NULL)", id) > 0)
             throw conflict("已登记年卡使用的服务不能更改客户或实际时间");
         checkCashClassification(row, customer, row.kind());
         checkDescription(row, customer, text);

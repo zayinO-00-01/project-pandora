@@ -44,7 +44,7 @@ class CrmCommerce {
     record OrderView(long id, String source, String number, String product, String status,
                      LocalDate startsOn, LocalDate expiresOn, Integer remaining, boolean usable,
                      boolean mayReverse, List<CardUse> uses, String plan, String benefit, Integer quota,
-                     String entitlementStatus, List<String> eligibleKinds, Long paidCents, Long cashbackCents, LocalDateTime orderedAt, String description) {}
+                     String entitlementStatus, List<String> eligibleKinds, Long paidCents, Long cashbackCents, LocalDateTime orderedAt, String description, boolean canEditCashback) {}
     record Entitlement(long customerId, String customerName, OrderView order) {}
     enum Plan {
         JOY("悦享会员", "主题沙龙、企业参访共享次数", 6, 3, List.of("SALON","VISIT")),
@@ -420,10 +420,20 @@ class CrmCommerce {
                     available+=Math.max(0,remaining(o));
             } else level=Math.max(level,p==Plan.PREMIUM ? 3 : 2);
         }
-        boolean offline=kind.equals("SHOW") && work.customer(customer).annualPurchased() &&
-            db.number("SELECT COUNT(*) FROM crm_orders WHERE customer_id=? AND product='ANNUAL_CARD'",customer)==0;
-        String reason=level<required ? "会员等级不足，需 L"+required+" 或以上" :
-            kind.equals("SHOW") && !offline && available==0 ? "缺少场次对应的有效年卡或次数已用尽" : "";
+        if ("SHOW".equals(kind)) {
+            var profile=work.customer(customer);
+            boolean offline=profile.annualPurchased() &&
+                db.number("SELECT COUNT(*) FROM crm_orders WHERE customer_id=? AND product='ANNUAL_CARD'",customer)==0;
+            if (!offline && available==0)
+                return new Admission(level,required,available,"缺少场次对应的有效年卡或次数已用尽");
+            Integer annualLevel=profile.annualPurchased()?profile.annualCardLevel():null;
+            int showAccessLevel=Objects.requireNonNullElse(annualLevel,level);
+            String reason=showAccessLevel<required
+                ? (annualLevel==null?"会员等级不足":"年卡等级不足")+"，需 L"+required+" 或以上"
+                : "";
+            return new Admission(showAccessLevel,required,available,reason);
+        }
+        String reason=level<required ? "会员等级不足，需 L"+required+" 或以上" : "";
         return new Admission(level,required,available,reason);
     }
     private void verify(ServiceRow row, LocalDate day) {
@@ -439,15 +449,43 @@ class CrmCommerce {
     @Transactional
     public CrmWorkspace.ServiceDetail changeStatus(long id,CrmWorkspace.ChangeStatus input) {
         var result=work.status(id,input);
-        if ("COMPLETED".equals(input.status())) verify(work.service(id),result.service().actualAt().toLocalDate());
+        if ("COMPLETED".equals(input.status())) {
+            var row=work.service(id);
+            verify(row,row.actualAt().toLocalDate());
+            if (sharedActivity(row)) deductSharedVisit(row);
+        }
         return result;
     }
     @Transactional
     public void correctService(long id,CrmWorkspace.Correction input) {
+        db.lock();
+        var before=work.service(id);
         work.correct(id,input);
         var row=work.service(id);
         verify(row,row.actualAt().toLocalDate());
+        if (sharedActivity(row) && (before.customerId()!=row.customerId() ||
+            !before.actualAt().toLocalDate().equals(row.actualAt().toLocalDate()))) {
+            int released=db.write("DELETE FROM crm_card_uses WHERE service_id=? AND automatic=TRUE AND reversed_at IS NULL",id);
+            if (released>0) deductSharedVisit(row);
+        }
     }
+    private static boolean sharedActivity(ServiceRow row) {
+        return "SALON".equals(row.kind()) || "VISIT".equals(row.kind());
+    }
+
+    private void deductSharedVisit(ServiceRow row) {
+        var order=db.rows(Order.class,"""
+            SELECT * FROM crm_orders WHERE customer_id=? AND product='MEMBERSHIP' AND paid_on IS NOT NULL
+            """,row.customerId()).stream()
+            .filter(o -> plan(o)!=null && !o.fullyRefunded() && inCardPeriod(o,row) && remaining(o)>0)
+            .min(Comparator.comparing(this::expiry).thenComparingLong(Order::id))
+            .orElseThrow(() -> conflict("该客户在实际服务日期没有可用的沙龙／参访次数"));
+        var actor=access.business().id();
+        db.write("INSERT INTO crm_card_uses(order_id,service_id,used_by,used_at,automatic) VALUES(?,?,?,?,TRUE)",
+            order.id(),row.id(),actor,now());
+        db.audit(actor,"AUTO_MEMBER_USE","service="+row.id()+"; order="+order.id());
+    }
+
     private boolean active(Order order) {
         return order.paidOn() != null && !order.fullyRefunded() && !today().isBefore(order.paidOn())
             && plan(order)!=null && today().isBefore(expiry(order));
@@ -476,7 +514,7 @@ class CrmCommerce {
         boolean usable = remaining > 0 && active(order) && outstandingShows.stream().anyMatch(s -> inCardPeriod(order, s));
         return new OrderView(order.id(), order.annualCard()?"客户年卡":"客户会员", "卡片 " + order.id(), order.product(),
             order.fullyRefunded() ? "REFUNDED" : "PAID", order.paidOn(), expiry(order),
-            remaining, usable, false, uses, plan(order).title, benefit(order,plan(order)), plan(order).quota, state(order,remaining),plan(order).kinds,null,null,null,null);
+            remaining, usable, false, uses, plan(order).title, benefit(order,plan(order)), plan(order).quota, state(order,remaining),plan(order).kinds,null,null,null,null,false);
     }
     private OrderView orderView(Scope scope, Order order) {
         return orderView(scope,order,id -> work.canSeeService(scope,id));
@@ -493,13 +531,36 @@ class CrmCommerce {
         return new OrderView(order.id(), channel(order.sourceCode()), order.externalNumber(), order.product(), status, order.paidOn(),
             expiry, remaining, remaining != null && remaining > 0 && active(order), scope.may(CrmAccess.CARD), uses,
             plan==null?null:plan.title,plan==null?null:benefit(order,plan),plan==null?null:plan.quota,
-            "GENERAL".equals(order.product())?null:state(order,remaining), plan==null?List.of():plan.kinds, order.paidOn()==null ? null : order.totalCents(),order.cashbackCents(),order.orderedAt(),order.productDescription());
+            "GENERAL".equals(order.product())?null:state(order,remaining), plan==null?List.of():plan.kinds, order.paidOn()==null ? null : order.totalCents(),order.cashbackCents(),order.orderedAt(),order.productDescription(), canEditCashback(scope,order) && order.paidOn()!=null && !order.fullyRefunded());
     }
     private Order accessibleOrder(Scope scope, long id) {
         return db.one(Order.class, "SELECT * FROM crm_orders WHERE id=?", id)
             .filter(o -> work.canSeeCustomer(scope, o.customerId()) && scope.maySeeOwner(o.ownerId()))
             .orElseThrow(CrmStore::missing);
     }
+    record Cashback(Long cents) {}
+
+    private boolean canEditCashback(Scope scope, Order order) {
+        return !"ANNUAL_CARD".equals(order.product()) && (scope.founder() || order.ownerId()==scope.id());
+    }
+
+    @Transactional
+    public OrderView cashback(long id, Cashback input) {
+        db.lock();
+        var scope=access.business();
+        var order=accessibleOrder(scope,id);
+        if (!canEditCashback(scope,order)) throw denied();
+        if (input.cents()==null || input.cents()<0 || order.paidOn()==null || order.fullyRefunded()
+            || input.cents()>order.totalCents()-order.refundedCents()) {
+            throw bad("返现金额须在零与订单净实付金额之间");
+        }
+        if (input.cents()!=order.cashbackCents()) {
+            db.write("UPDATE crm_orders SET cashback_cents=? WHERE id=?",input.cents(),id);
+            db.audit(scope.id(),"ORDER_CASHBACK","order="+id+"; previous="+order.cashbackCents()+"; cents="+input.cents());
+        }
+        return orderView(scope,accessibleOrder(scope,id));
+    }
+
     @Transactional
     public OrderView useCard(long orderId, long serviceId) {
         db.lock();

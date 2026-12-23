@@ -48,8 +48,8 @@ internal fun accessText(row:CrmService)=when(row.kind) {
         Text(if(show)"演出入场凭证" else "参加资格",color=ink,style=MaterialTheme.typography.titleMedium)
         if(show) Text("﹣".repeat(18),maxLines=1,color=ink)
         if(result!=null) {
-            Text(tierName(result.level)+"　·　需 L"+result.required+" 或以上",color=ink)
-            if(show) Text(if(result.available>0 || result.reason.isEmpty()) "已购买年卡" else "请核对年卡资格",color=ink)
+            Text((if(show) "演出核验等级 L${result.level}" else tierName(result.level))+"　·　需 L"+result.required+" 或以上",color=ink)
+            if(show) Text(if(result.available>0 || result.reason.isEmpty() || result.reason.startsWith("年卡等级不足")) "已购买年卡" else "请核对年卡资格",color=ink)
             if(result.reason.isBlank()) Text("✓ 符合参加条件",color=ink)
         }
         (error ?: result?.reason?.takeIf{it.isNotBlank()})?.let { Text(it,color=MaterialTheme.colorScheme.error) }
