@@ -22,7 +22,7 @@
 
 .login-layout, .workspace { user-select: none; }
 .login-layout input, .workspace input, .workspace textarea { user-select: text; }
-.account-row-actions .status-action { margin-left: 14px; }
+.account-row-actions .text-button + .text-button { margin-left: 14px; }
 .account-row-actions .danger-text { color: #a62f29; }
 .status-dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(400px, calc(100% - 32px)); background: #fffefa; color: var(--green); }
 .status-dialog::backdrop { background: rgba(19, 37, 31, .46); }

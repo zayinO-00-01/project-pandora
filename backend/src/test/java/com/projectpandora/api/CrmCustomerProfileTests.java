@@ -49,7 +49,7 @@ class CrmCustomerProfileTests {
         var founder = user("profile-founder", Role.FOUNDER);
         var staff = user("profile-staff", Role.STAFF);
         var base = Map.of("kind", "COMPANY", "name", "接待测试企业", "contactName", "李女士", "phone", "18000000120");
-        var fields = Map.of("companyName", "客户单位", "gender", "女", "jobTitle", "项目经理", "idNumber", "11010119900101001X",
+        var fields = Map.of("companyName", "客户单位", "gender", "女", "jobTitle", "项目经理", "idNumber", "11010519491231002X",
             "email", "test@example.com", "cooperation", "POTENTIAL");
         var input = new HashMap<String, String>(base);
         input.putAll(fields);

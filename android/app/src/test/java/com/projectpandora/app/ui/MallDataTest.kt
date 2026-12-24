@@ -10,6 +10,12 @@ import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 
 class MallDataTest {
+    @Test fun walletBalanceIsNotTheCumulativeSavings() {
+        val payload="""{"availableCashbackCents":321,"saved":900,"entries":[],"draws":[],"assigned":[]}"""
+        val summary=com.google.gson.Gson().fromJson(payload, ShopSummary::class.java)
+        assertEquals(321L,summary.availableCashbackCents)
+        assertNull(com.google.gson.Gson().fromJson("{}",ShopSummary::class.java).availableCashbackCents)
+    }
     @Test fun checkedWorksheetPreservesIdentifiersAndRejectsMissingFields() {
         val values=MutableList(20){"0"}
         values[13]="001234567890123456"

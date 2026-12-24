@@ -1010,4 +1010,50 @@ class CrmAcceptanceTests {
         assertThat(crm(op,"POST",url,row,200).path("committed").asBoolean()).isTrue();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM crm_cash c JOIN crm_orders o ON c.order_id=o.id WHERE o.external_number='sync077'",Integer.class)).isEqualTo(2);
     }
+    @Test void companyPhonesAndPersonalDetailsAreValidatedOnCreateAndEdit() throws Exception {
+        var founder=user("detail-validator",Role.FOUNDER,null);
+        var c=crm(founder,"POST","/customers",company("陆桥科技"," 01234567 "),201);
+        assertThat(c.path("phone").asText()).isEqualTo("01234567");
+        var path="/customers/"+c.path("id").asLong();
+        crm(founder,"PUT",path,company("陆桥科技","010-87654321"),200);
+        for(String invalid:List.of("12345","1380000000","01234567","+86-12345"))
+            crm(founder,"POST","/customers",Map.of("kind","PERSON","name","林初","phone",invalid),400);
+        for(String email:List.of("bad@","foo..bar@example.com","abc@-foo.cn","foo@bar")) {
+            var input=new HashMap<>(company("陆桥科技","010-87654321"));input.put("email",email);
+            crm(founder,"PUT",path,input,400);
+        }
+        assertThat(crm(founder,"GET",path,null,200).at("/customer/phone").asText()).isEqualTo("010-87654321");
+        crm(founder,"POST","/customers",Map.of("kind","PERSON","name","林初","idNumber","123"),400);
+    }
+
+    @Test void departurePreservesEmploymentAndBlocksReusingOldSessions() throws Exception {
+        var admin=user("depart-admin",Role.ADMIN,null);
+        var boss=user("depart-boss",Role.FOUNDER,null);
+        var employee=user("depart-staff",Role.STAFF,boss);
+        var path="/admin/users/"+employee.getId();
+        call(boss,"POST",path+"/offboard",null,403);
+        call(admin,"POST","/admin/users/"+boss.getId()+"/offboard",null,409);
+        var result=call(admin,"POST",path+"/offboard",null,200);
+        assertThat(result.path("disabled").asBoolean()).isTrue();
+        assertThat(result.path("leftOn").asText()).isEqualTo(LocalDate.now(ZONE).toString());
+        call(employee,"GET","/users/me",null,401);
+        call(admin,"POST",path+"/offboard",null,409);
+        call(admin,"PATCH",path,Map.of("disabled",false),409);
+        assertThat(users.findById(employee.getId())).isPresent();
+    }
+    @Test void personnelFilesKeepVerifiedEmailAndRespectDeparture() throws Exception {
+        var admin=user("hr-test-admin",Role.ADMIN,null);
+        var hr=user("hr-test-officer",Role.STAFF,null);
+        var employee=user("hr-test-employee",Role.STAFF,null);
+        grants(admin,hr,"CONTRACTS");
+        var path="/admin/staff/"+employee.getId();
+        crm(employee,"GET","/admin/staff",null,403);
+        crm(hr,"PUT",path,Map.of("jobTitle","运营","email","abc@"),400);
+        crm(hr,"PUT",path,Map.of("jobTitle","运营","email"," hr@example.org "),204);
+        crm(hr,"PUT",path,Map.of("jobTitle","运营专员"),204);
+        var staff=crm(hr,"GET","/admin/staff",null,200);
+        assertThat(staff.findValuesAsText("email")).contains("hr@example.org");
+        call(admin,"POST","/admin/users/"+employee.getId()+"/offboard",null,200);
+        crm(hr,"PUT",path,Map.of("jobTitle","财务"),409);
+    }
 }
