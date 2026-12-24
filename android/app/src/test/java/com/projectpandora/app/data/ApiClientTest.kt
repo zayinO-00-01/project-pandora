@@ -8,6 +8,24 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.MockResponse
 
 class ApiClientTest {
+    @Test fun annualCardEditRequiresServerSupportAndConfirmedValue() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"customerProfileVersion":1}"""))
+            server.enqueue(MockResponse().setBody("""{"customerProfileVersion":2}"""))
+            server.enqueue(MockResponse().setBody("""{"id":23,"kind":"PERSON","name":"客户","annualPurchased":true,"annualCardLevel":2}"""))
+            server.enqueue(MockResponse().setBody("""{"id":23,"kind":"PERSON","name":"客户","annualPurchased":true,"annualCardLevel":3}"""))
+            server.start()
+            val api = ApiClient(server.url("/").toString())
+            val user = Session(api.server,"token",1,"FOUNDER",null,"founder")
+            val input = CrmCustomerInput("PERSON","客户","","","","POTENTIAL","未填写","","","",
+                annualPurchased=true,annualCardLevel=3)
+            assertEquals(409,(runCatching { api.saveCrmCustomer(user,23,input) }.exceptionOrNull() as ApiException).status)
+            assertEquals(1,server.requestCount)
+            assertEquals(409,(runCatching { api.saveCrmCustomer(user,23,input) }.exceptionOrNull() as ApiException).status)
+            assertEquals(3,api.saveCrmCustomer(user,23,input).annualCardLevel)
+        }
+    }
+
     @Test fun normalizeOriginAndRejectCredentialLeak() {
         assertEquals("http://192.168.1.10:8080/api/v1",ServerAddress.normalize("  http://192.168.1.10:8080/  "))
         assertEquals("https://example.com/api/v1",ServerAddress.normalize("https://example.com/api/v1/"))

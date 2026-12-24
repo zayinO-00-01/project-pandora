@@ -1,5 +1,13 @@
 package com.projectpandora.app.ui
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,7 +48,7 @@ private val paymentStatuses = mapOf("NOT_APPLICABLE" to "不涉及收款", "UNPA
 private val products = mapOf("MEMBERSHIP" to "商城会员", "ANNUAL_CARD" to "演出年卡", "GENERAL" to "商城订单")
 internal fun crmTime(value: String?) = value?.replace('T', ' ')?.take(16).orEmpty()
 
-private enum class CrmAction { GRANT, CUSTOMER, SERVICE, COMPLETE, CANCEL, TRANSFER, NOTE, CORRECT, USE, REVERSE }
+private enum class CrmAction { GRANT, CUSTOMER, SERVICE, COMPLETE, CANCEL, TRANSFER, NOTE, CORRECT, USE, REVERSE, CASHBACK }
 
 @Composable
 internal fun CompanyBusinessScreen(
@@ -75,6 +83,7 @@ internal fun CompanyBusinessScreen(
     var services by remember { mutableStateOf<List<CrmService>>(emptyList()) }
     var members by remember { mutableStateOf<List<CrmMember>>(emptyList()) }
     var benefits by rememberSaveable(route) { mutableStateOf(false) }
+    var collapsedCompanies by rememberSaveable(session.userId,session.server) { mutableStateOf(arrayListOf<Long>()) }
     var tierFilter by rememberSaveable {mutableIntStateOf(0)}
     var tiers by remember {mutableStateOf<Map<Long,RosterEntry>>(emptyMap())}
     var customer by remember(route) { mutableStateOf<CrmCustomerDetail?>(null) }
@@ -186,7 +195,17 @@ internal fun CompanyBusinessScreen(
 
     var shipping by remember(route,session.userId,session.server) { mutableStateOf(false) }
 
-    val motion = windowMotion(route to shipping)
+    var mallOpen by rememberSaveable(route,session.userId,session.server) { mutableStateOf(false) }
+    val motion = windowMotion(Triple(route, shipping, mallOpen))
+    val mallCustomer = customer
+    if (mallOpen && mallCustomer != null) {
+        Box(Modifier.fillMaxSize().then(motion)) {
+            MallScreen(session,mallCustomer.customer,direct=true,rebateOrders=orders,orderContent={
+                ShopRecords(session,api,mallCustomer.customer.id,orders.filter { it.product=="GENERAL" },mallCustomer.services)
+            }) { mallOpen=false }
+        }
+        return
+    }
     val selectedCustomer = customer?.customer
     if (shipping && session.role=="FOUNDER" && selectedCustomer!=null) {
         Box(Modifier.fillMaxSize().then(motion)) { MallScreen(session,selectedCustomer) { shipping=false } }
@@ -205,7 +224,7 @@ internal fun CompanyBusinessScreen(
             },modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
             if(route=="list" && tab==1) RegisterService(!loading && customers.any {it.canRegisterService}) {form(CrmAction.SERVICE)}
             if(route=="list" && tab==0 && session.role=="FOUNDER") TextButton(onClick={form(CrmAction.CUSTOMER)},enabled=!loading){Text("新建客户 ＋")}
-            if(customer?.customer?.editable==true)TextButton(onClick={form(CrmAction.CUSTOMER)},enabled=!loading){Text("编辑档案")}
+            if(route.startsWith("customer/") && customer?.customer?.editable==true)TextButton(onClick={form(CrmAction.CUSTOMER)},enabled=!loading){Text("编辑档案")}
         }
         if(action==null) actionError?.let { Text(it,color=MaterialTheme.colorScheme.error) }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -218,11 +237,19 @@ internal fun CompanyBusinessScreen(
                 val visible = customers.filter {
                     (tierFilter==0 || (tiers[it.id]?.level?:1)==tierFilter) && (!onlyGaps || it.id in gaps) && (term.isEmpty() || listOf(it.name, it.companyName, it.phone,it.id.toString()).any { text -> text.contains(term, ignoreCase = true) })
                 }
+                val counts = remember(customers) {
+                    customers.groupBy { it.parentId }.mapValues { (_, members) ->
+                        members.count { it.kind == "COMPANY" } to members.count { it.kind == "PERSON" }
+                    }
+                }
+                val branches = remember(visible) {
+                    companyBranches(visible.filter { it.kind == "COMPANY" })
+                }
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(search, { search = it.take(120) },
-                                placeholder = { Text("搜索姓名、公司或电话") }, singleLine = true, modifier = Modifier.weight(1f))
+                                placeholder = { Text("搜索姓名、公司或电话") }, colors=inkFieldColors(), singleLine = true, modifier = Modifier.weight(1f))
 
                         }
                     }
@@ -241,20 +268,27 @@ internal fun CompanyBusinessScreen(
                         val group=visible.filter{(it.kind=="COMPANY")==corp}
                         if(group.isEmpty()) continue
                         item { CrmHeading((if(corp)"公司客户" else "个人客户")+"  ·  "+group.size) }
-                        val rows=if(corp) companyTree(group) else group.map {it to 0}
-                        items(rows,key={it.first.id}) { (row,depth) ->
+                        if (corp) {
+                            items(branches, key = { it.first().first.id }) { branch ->
+                                CompanyRelationshipCard(branch, counts, tiers, collapsedCompanies,
+                                    toggle = { id ->
+                                        collapsedCompanies = ArrayList(
+                                            if (id in collapsedCompanies) collapsedCompanies - id else collapsedCompanies + id
+                                        )
+                                    },
+                                    open = { open("customer", it) })
+                            }
+                        } else items(group,key={it.id}) { row ->
                             val parent=customers.find{it.id==row.parentId}
-                            Surface(onClick={open("customer",row.id)},color=Color.Transparent) {
-                                Row(Modifier.fillMaxWidth().padding(start=(depth.coerceAtMost(3)*14).dp,top=9.dp,bottom=9.dp),
+                            Surface(onClick={open("customer",row.id)},shape=MaterialTheme.shapes.small,
+                                color=MaterialTheme.colorScheme.surface, shadowElevation=1.dp) {
+                                Row(Modifier.fillMaxWidth().padding(start=12.dp,end=12.dp,top=11.dp,bottom=11.dp),
                                     horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                                    if(depth>0) Text("└",color=MaterialTheme.colorScheme.secondary)
                                     CustomerSeal(row,40)
                                     Column(Modifier.weight(1f)) {
                                         Text(row.name,style=MaterialTheme.typography.titleMedium)
-                                        Text(if(corp) "下属公司 "+customers.count{it.parentId==row.id && it.kind=="COMPANY"}+
-                                            "　联系人 "+customers.count{it.parentId==row.id && it.kind=="PERSON"}
-                                        else listOf(parent?.name ?: row.companyName.ifBlank{"独立个人客户"},row.jobTitle).filter{it.isNotBlank()}.joinToString(" · "),
-                                            style=MaterialTheme.typography.bodySmall)
+                                        Text(listOf(parent?.name ?: row.companyName.ifBlank{"独立个人客户"},row.jobTitle)
+                                            .filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.bodySmall)
                                     }
                                     TierMark(tiers[row.id])
                                 }
@@ -311,7 +345,7 @@ internal fun CompanyBusinessScreen(
                             Tab(!benefits,{benefits=false},text={Text(if(corp)"公司信息" else "个人信息")})
                             Tab(benefits,{benefits=true},text={Text("订单与权益")})
                         }
-                        MembershipPanel(session,api,row,orders,tiers[row.id],detail.services)
+                        MembershipPanel(session,api,row,orders,tiers[row.id],detail.services) { mallOpen=true }
                     }
                     if(!benefits) {
                     item {
@@ -364,12 +398,18 @@ internal fun CompanyBusinessScreen(
                     }
                     item {
                         Surface(color=if(row.annualPurchased)Color(0xff195750) else MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium){
-                            Text(if(row.annualPurchased)"演出年卡　　已购买 ✓" else "演出年卡　　未购买",Modifier.fillMaxWidth().padding(18.dp),
+                            Text(if(row.annualPurchased)"演出年卡　　已购买 ✓"+(row.annualCardLevel?.let { " · L$it" } ?: "") else "演出年卡　　未购买",Modifier.fillMaxWidth().padding(18.dp),
                                 color=if(row.annualPurchased)Color.White else MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.titleLarge)
                         }
-                        CrmHeading("返现记录")
+                        Row(Modifier.fillMaxWidth().inkReadingSurface().padding(horizontal=12.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Text("返现记录",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                            if (purchases.any { it.canEditCashback }) {
+                                TextButton(onClick={orderTarget=null;form(CrmAction.CASHBACK)}) { Text("填写返现") }
+                            }
+                        }
                     }
-                    val rebates=purchases.filter{(it.cashbackCents?:0L)>0}
+                    val rebates=customerCashbackRecords(orders)
                     if(rebates.isEmpty()) item { Text("暂无返现",Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(12.dp)) }
                     else item {
                         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -395,6 +435,9 @@ internal fun CompanyBusinessScreen(
                         if(purchases.isEmpty())item {Text("暂无可查看的订单")}
                         items(purchases,key={it.id}) { order ->
                             OrderCard(order){use->orderTarget=order;useTarget=use;form(CrmAction.REVERSE)}
+                            if(order.canEditCashback) TextButton(onClick={orderTarget=order;form(CrmAction.CASHBACK)}) {
+                                Text("填写返现")
+                            }
                             if(order.entitlementStatus=="待确认类型" && api.canAssignTier) {
                                 Row {
                                     listOf("JOY" to "悦享会员","PREMIUM" to "尊享会员").forEach { (code,title) ->
@@ -442,7 +485,7 @@ internal fun CompanyBusinessScreen(
                         val consumed=orders.firstOrNull { o->o.uses.any{it.serviceId==row.id} }
                         if(consumed!=null) {
                             val use=consumed.uses.first{it.serviceId==row.id}
-                            Text(if(use.reversedAt==null)"权益已核销" else "核销已撤销")
+                            Text(if(use.reversedAt!=null) "核销已撤销" else if(row.kind in listOf("SALON","VISIT")) "已扣除 1 次沙龙／参访权益" else "权益已核销")
                             if(consumed.mayReverse && use.reversedAt==null) TextButton(onClick={
                                 orderTarget=consumed;useTarget=use;form(CrmAction.REVERSE)
                             }) {Text("撤销核销")}
@@ -455,25 +498,14 @@ internal fun CompanyBusinessScreen(
                     }
                     if (row.canCorrect) item { ControlTextButton(onClick = { form(CrmAction.CORRECT) }) { Text("更正完成记录") } }
                     item {
-                        Row(verticalAlignment=Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().inkReadingSurface().padding(12.dp), verticalAlignment=Alignment.CenterVertically) {
                             Text("服务过程　"+detail.history.count{it.eventType=="NOTE"}+" 条上传",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                             if(row.status!="CANCELLED" && (row.owner.id==session.userId || row.participants.any{it.id==session.userId}))
                                 Button(onClick={form(CrmAction.NOTE)}) { Text("＋ 上传服务内容") }
                         }
                     }
-                    items(detail.history.filter{it.eventType!="TASK_LINKED"},key={it.id}) { event ->
-                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                            Box(Modifier.width(20.dp).fillMaxHeight(),contentAlignment=Alignment.TopCenter) {
-                                VerticalDivider()
-                                Box(Modifier.padding(top=5.dp).size(10.dp).background(if(event.eventType=="NOTE")MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,CircleShape))
-                            }
-                            Column(Modifier.weight(1f).padding(start=8.dp,bottom=18.dp)) {
-                                Row { Text(event.actor,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-                                    Text(crmTime(event.recordedAt),style=MaterialTheme.typography.labelMedium) }
-                                Text(event.detail,Modifier.padding(top=6.dp))
-                            }
-                        }
-                    }
+                    val timeline = detail.history.filter { it.eventType != "TASK_LINKED" }
+                    if (timeline.isNotEmpty()) item { ServiceTimeline(timeline) }
                 }
             }
         }
@@ -485,7 +517,14 @@ internal fun CompanyBusinessScreen(
             save({api.grantCrmCustomer(session,detail.customer.id,user,visible,fullContact,fields,start,end)}) }
         }}
         CrmAction.CUSTOMER -> CrmCustomerForm(customer?.customer, customers,busy, actionError, dismiss) { input ->
-            save({ api.saveCrmCustomer(session, customer?.customer?.id, input) }) { open("customer", it.id) }
+            val customerId = customer?.customer?.id
+            save({ api.saveCrmCustomer(session, customerId, input) }) { saved ->
+                customer = customer?.takeIf { it.customer.id == saved.id }?.copy(customer = saved)
+                customers = if (customers.any { it.id == saved.id }) {
+                    customers.map { if (it.id == saved.id) saved else it }
+                } else customers + saved
+                open("customer", saved.id)
+            }
         }
         CrmAction.SERVICE -> CrmServiceForm(row, customer?.customer, customers, members, busy, actionError, dismiss, state, model, initialKind) { input ->
             save({ api.saveCrmService(session, row?.id, input) }) { open("service", it.service.id) }
@@ -517,6 +556,30 @@ internal fun CompanyBusinessScreen(
                 o.id to if(o.product=="ANNUAL_CARD") "年卡权益 "+(index+1) else o.plan.orEmpty()+" · "+o.number
             },null,busy,actionError,dismiss) {id,_->save({api.crmUseCard(session,id,row.id)})}
         }
+        CrmAction.CASHBACK -> {
+            val choices=orders.filter { it.canEditCashback }
+            val selected=orderTarget
+            if (selected==null) {
+                CrmChoiceForm("填写返现","选择订单",choices.map { it.id to it.number },null,busy,actionError,dismiss) { id,_ ->
+                    orderTarget=choices.firstOrNull { it.id==id }
+                }
+            } else {
+                var amount by rememberSaveable(selected.id) {
+                    mutableStateOf(java.math.BigDecimal.valueOf(selected.cashbackCents ?: 0L,2).toPlainString())
+                }
+                val cents=runCatching { amount.trim().toBigDecimal().movePointRight(2).longValueExact() }.getOrNull()
+                CrmDialog("订单 ${selected.number}",busy,actionError,cents!=null && cents>=0,dismiss,{
+                    save({ api.updateCrmCashback(session,selected.id,requireNotNull(cents)) }) { updated ->
+                        orders=orders.map { if(it.id==updated.id) updated else it }
+                    }
+                }) {
+                    OutlinedTextField(amount,{amount=it.take(16)},label={Text("返现金额（元）")},
+                        modifier=Modifier.fillMaxWidth(),singleLine=true,colors=inkFieldColors(),
+                        keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal))
+                }
+            }
+        }
         CrmAction.REVERSE -> orderTarget?.let { order -> useTarget?.let { use ->
             CrmTextForm("撤销该次核销", "撤销原因", 500, busy, actionError, dismiss) {
                 save({ api.crmReverseCard(session, order.id, use.id, it) })
@@ -524,6 +587,10 @@ internal fun CompanyBusinessScreen(
         } }
         null -> Unit
     }
+}
+
+internal fun customerCashbackRecords(orders:List<CrmOrder>) = orders.filter {
+    it.product!="ANNUAL_CARD" && it.status!="REFUNDED" && (it.cashbackCents ?: 0L)>0
 }
 
 private fun yuan(cents:Long?)="¥ "+java.math.BigDecimal.valueOf(cents?:0,2).toPlainString()
@@ -541,6 +608,186 @@ internal fun companyTree(rows:List<CrmCustomer>):List<Pair<CrmCustomer,Int>> {
     rows.filter{it.parentId !in ids}.forEach{visit(it,0)}
     rows.forEach{visit(it,0)}
     return result
+}
+
+internal fun companyBranches(rows: List<CrmCustomer>): List<List<Pair<CrmCustomer, Int>>> {
+    val branches = mutableListOf<MutableList<Pair<CrmCustomer, Int>>>()
+    companyTree(rows).forEach { node ->
+        if (node.second == 0) branches.add(mutableListOf())
+        branches.last().add(node)
+    }
+    return branches
+}
+
+@Composable
+internal fun CompanyRelationshipCard(
+    nodes: List<Pair<CrmCustomer, Int>>,
+    counts: Map<Long?, Pair<Int, Int>>,
+    tiers: Map<Long, RosterEntry>,
+    collapsed: List<Long>,
+    toggle: (Long) -> Unit,
+    open: (Long) -> Unit,
+    selectableIds: Set<Long>? = null,
+    selectedId: Long? = null,
+) {
+    val lastSibling = remember(nodes) {
+        nodes.filter { it.second > 0 }.groupBy { it.first.parentId }
+            .mapValues { (_, siblings) -> siblings.last().first.id }
+    }
+    val visible = remember(nodes, collapsed) {
+        buildList {
+            var hiddenBelow: Int? = null
+            nodes.forEachIndexed { index, (customer, depth) ->
+                if (hiddenBelow?.let { depth > it } == true) return@forEachIndexed
+                hiddenBelow = null
+                add(index)
+                if (customer.id in collapsed) hiddenBelow = depth
+            }
+        }
+    }
+    val hasChildren = nodes.size > 1
+    val line = MaterialTheme.colorScheme.primary.copy(alpha = .72f)
+    val rootTint = MaterialTheme.colorScheme.primary.copy(alpha = .09f)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = if (selectableIds == null) 1.dp else 0.dp,
+    ) {
+        // Keep the name readable even in hierarchies deeper than the usual two or three levels.
+        val picker = selectableIds != null
+        val maxDepth = (visible.maxOfOrNull { nodes[it].second } ?: 1).coerceAtLeast(1)
+        val step = if (picker) minOf(18f, 54f / maxDepth).dp else minOf(24f, 94f / maxDepth).dp
+        val inset = if (picker) 8.dp else 12.dp
+        val avatarSize = if (picker) 30 else 36
+        val continuing = mutableListOf<Boolean>()
+        Column {
+            visible.forEach { index ->
+                val (customer, depth) = nodes[index]
+                val hasBranch = (nodes.getOrNull(index + 1)?.second ?: 0) > depth
+                val expanded = hasBranch && customer.id !in collapsed
+                val hasNextSibling = depth > 0 && lastSibling[customer.parentId] != customer.id
+                while (continuing.size > depth) continuing.removeAt(continuing.lastIndex)
+                val ancestorBranches = continuing.drop(1)
+                continuing.add(hasNextSibling)
+                val (companies, contacts) = counts[customer.id] ?: (0 to 0)
+                val level = tiers[customer.id]?.level ?: 1
+                val badgeInk = when (level) {
+                    3 -> Color(0xff805230)
+                    2 -> Color(0xff195750)
+                    else -> Color(0xff495b65)
+                }
+                val selected = picker && selectedId == customer.id
+                val enabled = selectableIds == null || customer.id in selectableIds
+                val interaction = if (picker) {
+                    Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = { open(customer.id) })
+                } else Modifier.clickable(onClick = { open(customer.id) })
+                val background = when {
+                    selected -> MaterialTheme.colorScheme.primary.copy(alpha = .15f)
+                    depth == 0 && hasChildren -> rootTint
+                    else -> Color.Transparent
+                }
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(background)
+                        .drawBehind {
+                            val x = (inset + avatarSize.dp / 2).toPx()
+                            val offset = step.toPx()
+                            val center = size.height / 2
+                            val width = 1.5.dp.toPx()
+                            ancestorBranches.forEachIndexed { slot, continues ->
+                                if (continues) {
+                                    val branch = x + slot * offset
+                                    drawLine(line, Offset(branch, 0f), Offset(branch, size.height), width)
+                                }
+                            }
+                            val current = x + depth * offset
+                            if (depth > 0) {
+                                val parent = current - offset
+                                drawLine(line, Offset(parent, 0f), Offset(parent, if (hasNextSibling) size.height else center), width)
+                                drawLine(line, Offset(parent, center), Offset(current, center), width)
+                            }
+                            if (expanded) drawLine(line, Offset(current, center), Offset(current, size.height), width)
+                        }
+                        .then(interaction)
+                        .heightIn(min = if (picker) 52.dp else 58.dp)
+                        .padding(start = inset + step * depth, end = inset, top = 6.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (picker) 6.dp else 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // The opaque seal masks the half of the line underneath its face.
+                    Box(Modifier.background(MaterialTheme.colorScheme.surface, CircleShape)) {
+                        CustomerSeal(customer, avatarSize)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(customer.name, style = if (picker) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
+                        val subtitle = when {
+                            !picker || hasBranch -> "下属公司 $companies · 联系人 $contacts"
+                            customer.kind == "PERSON" && depth > 0 -> "公司联系人"
+                            customer.kind == "PERSON" -> "独立个人客户"
+                            depth > 0 -> "下属公司"
+                            else -> "独立公司"
+                        }
+                        Text(subtitle, style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (!picker) Surface(color = badgeInk, contentColor = Color.White, shape = CircleShape,
+                        modifier = Modifier.semantics { contentDescription = tierName(level) }) {
+                        Text("L$level", Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (hasBranch) IconButton(onClick = { toggle(customer.id) },
+                        modifier = Modifier.size(if (picker) 32.dp else 40.dp)) {
+                        Icon(
+                            if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                            if (expanded) "收起${customer.name}的下属公司" else "展开${customer.name}的下属公司",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (picker && enabled) RadioButton(selected = selected, onClick = null, modifier = Modifier.size(22.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServiceTimeline(events: List<CrmEvent>) {
+    val track = MaterialTheme.colorScheme.primary.copy(alpha = .55f)
+    val uploadDot = MaterialTheme.colorScheme.secondary
+    val eventDot = MaterialTheme.colorScheme.primary
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.small,
+    ) {
+        Column {
+            events.forEachIndexed { index, event ->
+                key(event.id) {
+                    Row(
+                        Modifier.fillMaxWidth().drawBehind {
+                            val x = 19.dp.toPx()
+                            val y = 22.dp.toPx()
+                            val radius = 4.dp.toPx()
+                            val start = if (index == 0) y else 0f
+                            val end = if (index == events.lastIndex) y else size.height
+                            if (end > start) drawLine(track, Offset(x, start), Offset(x, end), 1.5.dp.toPx())
+                            drawCircle(if (event.eventType == "NOTE") uploadDot else eventDot, radius, Offset(x, y))
+                        }.padding(start = 36.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(event.actor, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                                Text(crmTime(event.recordedAt), style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(event.detail)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 private fun customerKind(kind: String) = if (kind == "COMPANY") "企业客户" else "个人客户"

@@ -8,9 +8,9 @@ internal data class CrmCustomer(
     val canRegisterService: Boolean = false,
     val companyName: String = "", val cooperation: String = "POTENTIAL", val gender: String = "未填写",
     val idNumber: String = "", val email: String = "", val jobTitle: String = "",
-    val allowedFields: Set<String> = emptySet(), val grantEndsAt: String? = null, val grantRemainingMillis: Long? = null, val parentId:Long?=null, val annualPurchased:Boolean=false,
+    val allowedFields: Set<String> = emptySet(), val grantEndsAt: String? = null, val grantRemainingMillis: Long? = null, val parentId:Long?=null, val annualPurchased:Boolean=false,val annualCardLevel:Int?=null,
 )
-internal data class CrmCustomerInput(val kind: String, val name: String, val contactName: String, val phone: String, val companyName: String, val cooperation: String, val gender: String, val idNumber: String, val email: String, val jobTitle: String, val parentId:Long?=null,val annualPurchased:Boolean?=null)
+internal data class CrmCustomerInput(val kind: String, val name: String, val contactName: String, val phone: String, val companyName: String, val cooperation: String, val gender: String, val idNumber: String, val email: String, val jobTitle: String, val parentId:Long?=null,val annualPurchased:Boolean?=null,val annualCardLevel:Int?=null)
 internal fun CrmCustomer?.formInput(name: String, phone: String, company: String, cooperation: String,
                                     gender: String, identity: String, email: String, job: String) =
     CrmCustomerInput(this?.kind ?: "PERSON", name, this?.contactName.orEmpty(), phone, company, cooperation, gender, identity, email, job)
@@ -36,6 +36,7 @@ internal data class CrmOrder(
     val expiresOn: String?, val remaining: Int?, val usable: Boolean, val mayReverse: Boolean, val uses: List<CrmCardUse>,
     val plan:String?=null, val benefit:String?=null,val quota:Int?=null,val entitlementStatus:String?=null,val eligibleKinds:List<String>?=null,
     val paidCents:Long?=null,val cashbackCents:Long?=null,val orderedAt:String?=null,val description:String?=null,
+    val canEditCashback:Boolean=false,
 )
 
 // Gson bypasses Kotlin defaults when older servers omit newly added fields.

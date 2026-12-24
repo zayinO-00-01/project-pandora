@@ -75,15 +75,20 @@ class ApiClient(address: String) {
     fun confirmBusinessRecord(session: Session,record: BusinessRecord): BusinessRecord = request("/business/${record.id}/confirm","POST",mapOf("baseRevision" to record.revision),session,BusinessRecord::class.java)
     private inline fun <reified T> crmList(session: Session, path: String): List<T> =
         request("/crm$path", "GET", null, session, object : TypeToken<List<T>>() {}.type)
-    private var customerProfileVerified=false
+    private var customerProfileVersion=0
     internal var canAssignTier=false
         private set
-    private fun requireCustomerProfileServer(session: Session) {
-        if(customerProfileVerified)return
+    private fun requireCustomerProfileServer(session: Session, annualCardLevel: Boolean = false) {
+        val minimumVersion = if (annualCardLevel) 2 else 1
+        if (customerProfileVersion >= minimumVersion) return
         val capabilities=request<com.google.gson.JsonObject>("/crm/capabilities","GET",null,session,com.google.gson.JsonObject::class.java)
-        if((capabilities.get("customerProfileVersion")?.asInt ?: 0)<1)throw ApiException(409,"当前服务器尚未升级完整客户资料接口，请部署配套后端后重试；本次未保存资料。")
+        val version = capabilities.get("customerProfileVersion")?.asInt ?: 0
+        if (version < minimumVersion) {
+            val feature = if (annualCardLevel) "年卡等级保存" else "完整客户资料"
+            throw ApiException(409,"当前服务器尚未升级${feature}接口，本次未保存。")
+        }
         canAssignTier=session.role=="FOUNDER" || capabilities.getAsJsonArray("permissions")?.any{it.asString=="SHOP_IMPORT"}==true
-        customerProfileVerified=true
+        customerProfileVersion=version
     }
     internal fun roster(session:Session):List<RosterEntry> = crmList(session,"/roster")
     internal fun admission(session:Session,id:Long,kind:String,day:String,level:Int,card:String):Admission =
@@ -109,8 +114,16 @@ class ApiClient(address: String) {
         run {requireCustomerProfileServer(session);request<CrmCustomerDetail>("/crm/customers/$id", "GET", null, session, CrmCustomerDetail::class.java).let {it.copy(customer=it.customer.forDisplay(session.role))}}
     internal fun crmService(session: Session, id: Long): CrmServiceDetail =
         request("/crm/services/$id", "GET", null, session, CrmServiceDetail::class.java)
-    internal fun saveCrmCustomer(session: Session, id: Long?, input: CrmCustomerInput): CrmCustomer =
-        run {requireCustomerProfileServer(session);request<CrmCustomer>("/crm/customers" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmCustomer::class.java).forDisplay(session.role)}
+    internal fun saveCrmCustomer(session: Session, id: Long?, input: CrmCustomerInput): CrmCustomer {
+        requireCustomerProfileServer(session, annualCardLevel = input.annualCardLevel != null)
+        val path = if (id == null) "/crm/customers" else "/crm/customers/$id"
+        val saved = request<CrmCustomer>(path, if (id == null) "POST" else "PUT", input, session, CrmCustomer::class.java)
+        if ((input.annualPurchased != null && saved.annualPurchased != input.annualPurchased) ||
+            (input.annualCardLevel != null && saved.annualCardLevel != input.annualCardLevel)) {
+            throw ApiException(409, "服务器返回的年卡资料和填写内容不一致，请刷新档案后重试。")
+        }
+        return saved.forDisplay(session.role)
+    }
     internal fun saveCrmService(session: Session, id: Long?, input: CrmServiceInput): CrmServiceDetail =
         request("/crm/services" + (id?.let { "/$it" } ?: ""), if (id == null) "POST" else "PUT", input, session, CrmServiceDetail::class.java)
     internal fun crmServiceStatus(session: Session, id: Long, status: String, actualAt: String?): CrmServiceDetail =
@@ -123,6 +136,8 @@ class ApiClient(address: String) {
         request("/crm/services/$id/corrections", "POST",
             mapOf("customerId" to customerId, "ownerId" to ownerId, "actualAt" to actualAt, "description" to description, "reason" to reason),
             session, ActionResult::class.java)
+    internal fun updateCrmCashback(session: Session, orderId: Long, cents: Long): CrmOrder =
+        request("/crm/orders/$orderId/cashback","PUT",mapOf("cents" to cents),session,CrmOrder::class.java)
     internal fun crmUseCard(session: Session, orderId: Long, serviceId: Long): CrmOrder =
         request("/crm/orders/$orderId/uses", "POST", mapOf("serviceId" to serviceId), session, CrmOrder::class.java)
     internal fun crmReverseCard(session: Session, orderId: Long, useId: Long, reason: String): CrmOrder =

@@ -161,7 +161,7 @@ public class CrmDemoSeed {
         }
         // One new account with an outstanding receivable, without changing any existing finance grant.
         long handoffCustomer=as(founder,()->work.saveCustomer(null,new CrmWorkspace.CustomerInput("COMPANY",
-            "云桥艺术中心","叶知遥",phone(19),"云桥艺术中心","女","活动总监",null,"events@example.org","ACTIVE",null,null)).id());
+            "云桥艺术中心","叶知遥",phone(19),"云桥艺术中心","女","活动总监",null,"events@example.org","ACTIVE",null,null,null)).id());
         grantViewers(founder,handoffCustomer,ops);
         long handoff=service(founder,ops,handoffCustomer,SCENARIOS.get(0),day.plusDays(4),"PENDING");
         db.write("UPDATE crm_services SET handover_required=TRUE,receivable_cents=128000 WHERE id=?",handoff);
