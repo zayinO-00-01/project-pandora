@@ -237,12 +237,18 @@ async function submitCash(draft) {
 const staff = ref([]), contracts = ref([]), staffId = ref(null);
 const selectedStaff = computed(() => staff.value.find(item => item.id === staffId.value));
 const roleName = value => roles.find(role => role.value === value)?.label || value;
-const profile = reactive({ jobTitle: '', responsibilities: '' });
+const profile = reactive({ email: '', jobTitle: '', responsibilities: '' });
 const contractForm = ref(null), editingDates = ref(null);
 const correction = reactive({ startOn: '', endOn: '', reason: '' });
+const missingFields = computed(() => {
+  const row = selectedStaff.value;
+  if (!row) return [];
+  return [!row.hireDate && '入职日期', !row.jobTitle && '岗位', !row.responsibilities && '职责',
+    !row.email && '邮箱', !contracts.value.some(c => c.userId === row.id) && '合同'].filter(Boolean);
+});
 function chooseStaff() {
   const row = selectedStaff.value;
-  Object.assign(profile, { jobTitle: row?.jobTitle || '', responsibilities: row?.responsibilities || '' });
+  Object.assign(profile, { email: row?.email || '', jobTitle: row?.jobTitle || '', responsibilities: row?.responsibilities || '' });
   editingDates.value = null;
 }
 async function loadContracts() {
@@ -433,19 +439,23 @@ onMounted(() => activate(tab.value));
       <section class="panel crm-block">
         <h2>员工档案</h2>
         <label>员工<select v-model="staffId" :disabled="busy" @change="chooseStaff"><option :value="null">全部员工</option>
-          <option v-for="person in staff" :key="person.id" :value="person.id">{{ person.name }}{{ person.disabled ? '（停用）' : '' }}</option></select></label>
+          <option v-for="person in staff" :key="person.id" :value="person.id">{{ person.name }}{{ person.leftOn ? '（已离职）' : person.disabled ? '（停用）' : '' }}</option></select></label>
         <form v-if="selectedStaff" class="crm-actions" @submit.prevent="saveProfile">
           <label>所属部门<input :value="selectedStaff.department" readonly></label>
           <label>组织角色<input :value="roleName(selectedStaff.role)" readonly></label>
-          <label>岗位<input v-model.trim="profile.jobTitle" maxlength="64" :disabled="busy"></label>
-          <label class="crm-responsibilities">工作职责<textarea v-model.trim="profile.responsibilities" maxlength="1000" rows="3" :disabled="busy"></textarea></label>
-          <button class="button primary" :disabled="busy">保存档案</button>
+          <label>入职日期<input :value="selectedStaff.hireDate || '未登记'" readonly></label>
+          <label v-if="selectedStaff.leftOn">离职日期<input :value="selectedStaff.leftOn" readonly></label>
+          <label>工作邮箱<input type="email" maxlength="254" v-model.trim="profile.email" :disabled="busy || !!selectedStaff.leftOn"></label>
+          <label>岗位<input v-model.trim="profile.jobTitle" maxlength="64" :disabled="busy || !!selectedStaff.leftOn"></label>
+          <label class="crm-responsibilities">工作职责<textarea v-model.trim="profile.responsibilities" maxlength="1000" rows="3" :disabled="busy || !!selectedStaff.leftOn"></textarea></label>
+          <span v-if="!selectedStaff.leftOn && missingFields.length">待补：{{ missingFields.join('、') }}</span>
+          <button v-if="!selectedStaff.leftOn" class="button primary" :disabled="busy">保存档案</button>
         </form>
       </section>
       <section class="panel crm-block">
         <h2>合同归档</h2>
         <button class="button secondary" :disabled="busy" @click="remind">检查 60 / 30 天到期提醒</button>
-        <form v-if="staffId" ref="contractForm" class="crm-actions" @submit.prevent="uploadContract">
+        <form v-if="selectedStaff && !selectedStaff.leftOn" ref="contractForm" class="crm-actions" @submit.prevent="uploadContract">
           <label>合同名称<input name="title" maxlength="120" required></label>
           <label>起始日期<input name="startOn" type="date" required></label>
           <label>到期日期<input name="endOn" type="date" required></label>

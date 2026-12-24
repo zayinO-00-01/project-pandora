@@ -38,4 +38,9 @@
 - [ ] C26 C17 已发布，待在云端用演示记录复核越权拒绝和正常更正；记录版本、角色、脱敏请求和响应。
 - [ ] C27 隔离环境交付角色可见数量、活动和任务 ID，走通过、退回、无权限三条路径；验证近期列表跨页仍取正确五条。
 
-独立跟踪：[积分商城 P1](../points-mall/tasks.md) · [月历性能与真机](../calendar-on-demand/tasks.md)。
+独立跟踪：[积分商城 P1](../archive/2026-12-24-points-mall/tasks.md) · [月历性能与真机](../calendar-on-demand/tasks.md)。
+
+## 0.10.67 本地验证
+
+- [x] C28 客户证件、电话和邮箱校验，年卡等级保存与层级异常。见 CrmAcceptanceTests 的 companyPhonesAndPersonalDetailsAreValidatedOnCreateAndEdit 和 hierarchyAndOfflineAnnualCard。
+- [x] C29 共享扣次、重复完成拒绝和余额字段兼容。见 completingSalonAndVisitUsesTheSharedMembershipQuotaOnce、MallDataTest.walletBalanceIsNotTheCumulativeSavings。手机操作另验。

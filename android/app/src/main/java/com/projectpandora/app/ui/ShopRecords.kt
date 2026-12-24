@@ -37,7 +37,7 @@ internal data class RecordStep(val orderId:Long,val stage:String,val actor:Strin
     val detail:String,val reference:String,val address:String,val phone:String,val memo:String,
     val discount:Long,val deduction:Long,val units:Int,val reversed:Long=0)
 internal data class Drawing(val serviceId:Long,val roundNo:Int,val outcome:String)
-internal data class ShopSummary(val entries:List<RecordStep>,val draws:List<Drawing>,val visits:Long,val misses:Long,val saved:Long,val assigned:List<Long>)
+internal data class ShopSummary(val entries:List<RecordStep>,val draws:List<Drawing>,val visits:Long,val misses:Long,val saved:Long,val assigned:List<Long>,val availableCashbackCents:Long?=null)
 internal data class CheckedRow(val cells:List<String>,val missing:List<String>,val reimport:List<String>?=null)
 private fun money(v:Long)="¥ "+BigDecimal.valueOf(v,2).toPlainString()
 private val tones=listOf(Color(0xff495b65),Color(0xff195750),Color(0xff805230))
@@ -191,6 +191,7 @@ private const val records="/mall/records/"
         Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surface) {
             Column(Modifier.padding(12.dp)) {
                 data?.let { stats ->
+                    stats.availableCashbackCents?.let { Text("当前可用返现 ${money(it)}") }
                     Text("本期已省 ${money(stats.saved)}　参与 ${stats.visits} 次　未中奖 ${stats.misses} 次",
                         style=MaterialTheme.typography.bodyMedium)
                 }
@@ -213,6 +214,7 @@ private const val records="/mall/records/"
     } else {
         Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(12.dp)){
             Column(Modifier.fillMaxWidth().padding(12.dp)){
+                stats?.availableCashbackCents?.let { Text("当前可用返现 ${money(it)}") }
                 stats?.let { Text("本期已省 ${money(it.saved)}　参与 ${it.visits} 次　未中奖 ${it.misses} 次",style=MaterialTheme.typography.bodyMedium) }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                     Text("订单 · ${orders.size} 笔",Modifier.align(Alignment.CenterVertically))

@@ -1,0 +1,2 @@
+ALTER TABLE users ADD COLUMN left_on DATE;
+ALTER TABLE crm_staff_profiles ADD COLUMN email VARCHAR(254) DEFAULT '' NOT NULL;

@@ -180,15 +180,31 @@ class CrmWorkspace {
         String name = required(input.name(), 120, "客户名称");
         String contact = "COMPANY".equals(input.kind()) ? required(input.contactName(), 120, "企业对接人") : "";
         String phone = optional(input.phone(), 30, "联系电话");
-        if (!phone.isEmpty() && (!phone.matches("[0-9+() -]+") || phoneKey(phone).length() < 5))
-            throw bad("联系电话格式不正确");
+        boolean mobile=phone.matches("(?:[+]86[ -]?)?1[3-9][0-9]{9}");
+        // Existing customer records can also carry North American numbers (+1 or local format).
+        boolean northAmerican=phone.matches("(?:[+]1[ -]?)?[2-9][0-9]{2}[ -]?[2-9][0-9]{2}[ -]?[0-9]{4}");
+        boolean landline=input.kind().equals("COMPANY") && phone.matches("(?:(?:0[1-9][0-9]{1,2}[ -]?|[(]0[1-9][0-9]{1,2}[)])[0-9]{7,8}|[0-9]{8})");
+        if (!phone.isEmpty() && !mobile && !northAmerican && !landline)
+            throw bad(input.kind().equals("PERSON") ? "请填写11位国内手机号或有效的北美号码" : "请填写手机号、8位座机或带区号的座机，不含分机");
+        String email=cleanEmail(input.email());
+        String identity=profileField(input.idNumber(),32,"身份证号");
+        if(identity!=null && !identity.isEmpty()) identity=com.projectpandora.api.user.ProfileRules.normalizeIdCard(identity);
+        String gender=profileField(input.gender(),16,"性别");
+        if (gender!=null && !Set.of("","男","女","未填写").contains(gender)) throw bad("请选择有效性别");
         if (input.annualCardLevel()!=null &&
             (input.annualCardLevel()<1 || input.annualCardLevel()>3 || !Boolean.TRUE.equals(input.annualPurchased())))
             throw bad("请选择有效的年卡等级");
         return new CustomerInput(input.kind(), name, contact, phone, profileField(input.companyName(), 120, "公司"),
-            profileField(input.gender(), 16, "性别"), profileField(input.jobTitle(), 120, "职务"),
-            profileField(input.idNumber(), 32, "身份证号"), profileField(input.email(), 254, "邮箱"),
+            gender, profileField(input.jobTitle(), 120, "职务"),
+            identity, email,
             profileField(input.cooperation(), 32, "合作状态"),input.parentId(),input.annualPurchased(),input.annualCardLevel());
+    }
+    static String cleanEmail(String value) {
+        String email=profileField(value,254,"邮箱");
+        if(email!=null && !email.isEmpty() && (email.indexOf('@')>64 ||
+            !email.matches("[A-Za-z0-9_+%-]+(?:[.][A-Za-z0-9_+%-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?[.])+[A-Za-z]{2,63}")))
+            throw bad("邮箱格式不正确");
+        return email;
     }
     private static String profileField(String value, int max, String label) {
         return value == null ? null : optional(value, max, label);
@@ -227,6 +243,9 @@ class CrmWorkspace {
         var clean = clean(input);
         if (!scope.founder()) throw denied();
         if (id != null) customer(id);
+        if(clean.idNumber()!=null && !clean.idNumber().isEmpty() &&
+            db.number("SELECT COUNT(*) FROM crm_customers WHERE id_number=? AND id<>?",clean.idNumber(),id==null?0:id)>0)
+            throw conflict("该身份证号已登记，请核对客户档案");
         var duplicates = duplicates(clean, id == null ? 0 : id);
         if (!duplicates.isEmpty()) {
             if (duplicates.stream().anyMatch(c -> visible(scope, all, c)))

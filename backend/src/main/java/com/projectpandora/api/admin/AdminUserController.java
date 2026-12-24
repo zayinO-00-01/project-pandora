@@ -75,6 +75,25 @@ public class AdminUserController {
         contracts.onboard(access.currentUser().getId(),created.getBody().id(),title,signedOn,startOn,endOn,file);
         return created;
     }
+    @PostMapping("/{id}/offboard")
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    public AdminUserResponse offboard(@PathVariable Long id) {
+        access.assertAdmin();
+        organization.lock();
+        access.assertAdmin();
+        var user=users.findById(id).orElseThrow(()->new ApiException(404,"用户不存在"));
+        if (user.getRole()==Role.ADMIN) throw new ApiException(400,"管理员不属于员工档案");
+        if (user.getLeftOn()!=null) throw new ApiException(409,"已办理离职");
+        if (users.findAll().stream().anyMatch(u -> !u.isDisabled() && id.equals(u.getManagerId())))
+            throw new ApiException(409,"请先为在职下属调整直属上级");
+        LocalDate today=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        if (user.getHireDate()!=null && user.getHireDate().isAfter(today)) throw new ApiException(409,"离职日期不能早于入职日期");
+        var change=new UpdateUserRequest();
+        change.disabled=true;
+        update(id,change);
+        user.setLeftOn(today);
+        return AdminUserResponse.from(users.saveAndFlush(user));
+    }
     @PatchMapping("/{id}")
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public AdminUserResponse update(@PathVariable Long id,@Valid @RequestBody UpdateUserRequest request) {
@@ -82,6 +101,7 @@ public class AdminUserController {
         // Re-read after waiting for the lock so concurrent inserts are included in uniqueness checks.
         var currentUsers=users.findAll();
         var user=users.findById(id).orElseThrow(()->new ApiException(404,"用户不存在"));
+        if(user.getLeftOn()!=null) throw new ApiException(409,"已离职，档案仅供查阅");
         Role oldRole=user.getRole();Long oldManager=user.getManagerId();boolean oldDisabled=user.isDisabled();
         boolean disabling=!oldDisabled && Boolean.TRUE.equals(request.disabled);
         boolean leavingBusiness=oldRole!=Role.ADMIN && request.role==Role.ADMIN;
@@ -215,11 +235,11 @@ public class AdminUserController {
     }
     public record AdminUserResponse(Long id,String username,String role,String displayName,Long managerId,boolean disabled,
         String phone,String idCard,LocalDate birthDate,String gender,LocalDate hireDate,
-        String emergencyContact,String emergencyPhone,String address,String departmentName) {
+        String emergencyContact,String emergencyPhone,String address,String departmentName,LocalDate leftOn) {
         static AdminUserResponse from(UserEntity u) {
             return new AdminUserResponse(u.getId(),u.getUsername(),u.getRole().name(),u.getDisplayName(),u.getManagerId(),u.isDisabled(),
                 u.getPhone(),u.getIdCard(),u.getBirthDate(),u.getGender(),u.getHireDate(),
-                u.getEmergencyContact(),u.getEmergencyPhone(),u.getAddress(),u.getDepartmentName());
+                u.getEmergencyContact(),u.getEmergencyPhone(),u.getAddress(),u.getDepartmentName(),u.getLeftOn());
         }
     }
 }

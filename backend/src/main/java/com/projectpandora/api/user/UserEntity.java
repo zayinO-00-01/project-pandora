@@ -63,6 +63,12 @@ public class UserEntity {
     @Column(name = "hire_date")
     private LocalDate hireDate;
 
+    @Column(name = "left_on")
+    private LocalDate leftOn;
+
+    public LocalDate getLeftOn() { return leftOn; }
+    public void setLeftOn(LocalDate leftOn) { this.leftOn = leftOn; }
+
     @Column(name = "emergency_contact", length = 64)
     private String emergencyContact;
 
