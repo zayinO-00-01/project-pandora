@@ -56,7 +56,7 @@ import java.time.format.DateTimeFormatter
 @Composable fun PandoraApp(state: AppState, model: PandoraViewModel) {
     if(state.session==null) {
         Surface(Modifier.fillMaxSize()) {
-            InkLogin(state,model::login,model::enterDevelopment)
+            InkLogin(state,model::login)
         }
         return
     }

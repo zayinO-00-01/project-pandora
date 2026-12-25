@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.view.ContextThemeWrapper
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
@@ -370,7 +371,7 @@ internal fun CrmConfirm(title: String, message: String, busy: Boolean, error: St
     CrmDialog(title, busy, error, true, dismiss, submit) { Text(message) }
 }
 
-@Composable internal fun CrmGrantForm(members:List<CrmMember>,access:CustomerAccess,busy:Boolean,error:String?,dismiss:()->Unit,
+@Composable internal fun CrmGrantForm(customer:CrmCustomer,members:List<CrmMember>,access:CustomerAccess,busy:Boolean,error:String?,dismiss:()->Unit,
     submit:(Long,Boolean,Boolean,Set<String>,String,String)->Unit) {
     var person by remember {mutableStateOf<Long?>(null)}
     val current=access.grants.firstOrNull {it.userId==person}
@@ -379,24 +380,49 @@ internal fun CrmConfirm(title: String, message: String, busy: Boolean, error: St
     var end by remember(person) {mutableStateOf(crmTime(current?.endsAt))}
     var visible by remember(person) {mutableStateOf(true)}
     var contact by remember(person) {mutableStateOf(person in access.contacts)}
-    val valid=person!=null && (!visible || fields.isEmpty() || start.isNotBlank() && end.isNotBlank())
+    val company=customer.kind=="COMPANY"
+    val until=TaskDispatchValidation.localTime(end)
+    val from=TaskDispatchValidation.localTime(start)
+    val timeError = when {
+        !visible || fields.isEmpty() -> null
+        from==null || until==null -> "请选择授权开始和结束时间"
+        until<=from -> "结束时间须晚于开始时间"
+        until<=currentTime() -> "授权已过期，请重新选择结束时间或清除限时授权"
+        else -> null
+    }
+    val valid=person!=null && timeError==null
     CrmDialog("信息授权管理",busy,error,valid,dismiss,{
         submit(person!!,visible,contact,fields,start.replace(' ','T'),end.replace(' ','T'))
     }) {
+        Text("${customer.name} · 档案编号 ${customer.id}",style=MaterialTheme.typography.titleMedium)
         val sorted=members.sortedByDescending {it.id in access.viewers}
         CrmPicker("客户可见 · ${access.viewers.size} 人",members.firstOrNull{it.id==person}?.name ?: "选择员工",
-            sorted.map{it.id to it.name+if(it.id in access.viewers)" · 已开通" else ""},!busy){person=it}
+            sorted.map{it.id to it.name+if(it.id in access.viewers)" · 档案可见" else ""},!busy){person=it}
         if(person!=null) {
             if(person in access.viewers) Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(visible,{visible=it},enabled=!busy);Text(" 客户可见")}
             if(!visible) Text("确认后将同时收回联系方式和限时字段权限。") else {
-                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(contact,{contact=it},enabled=!busy);Text("完整对接人及电话")}
-                Text("限时资料",style=MaterialTheme.typography.titleSmall)
-                listOf("name" to "对接人","companyName" to "公司","phone" to "电话","idNumber" to "身份证号","email" to "电子邮箱","jobTitle" to "职务").chunked(2).forEach {row->
-                    Row(Modifier.fillMaxWidth()){row.forEach {(key,label)->Row(Modifier.weight(1f),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(key in fields,{checked->fields=if(checked)fields+key else fields-key},enabled=!busy);Text(label)}}}
+                Text("仅开通档案时，联系方式仍会隐藏。",style=MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().toggleable(contact,enabled=!busy){contact=it},verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(contact,null,enabled=!busy,modifier=Modifier.size(44.dp))
+                    Text(if(company)"长期查看完整对接人及电话" else "长期查看完整电话")
+                }
+                Text("限时资料（北京时间）",style=MaterialTheme.typography.titleSmall)
+                val choices=if(company) listOf("name" to "对接人","phone" to "电话","email" to "电子邮箱","companyName" to "上级公司")
+                    else listOf("companyName" to "所属公司","phone" to "电话","idNumber" to "身份证号","email" to "电子邮箱","jobTitle" to "职务")
+                choices.chunked(2).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) { row.forEach { (key,label) ->
+                        Row(Modifier.weight(1f).toggleable(key in fields,enabled=!busy){checked->fields=if(checked)fields+key else fields-key},verticalAlignment=Alignment.CenterVertically){
+                            Checkbox(key in fields,null,enabled=!busy,modifier=Modifier.size(42.dp));Text(label)
+                        }
+                    } }
                 }
                 if(fields.isNotEmpty()) {
+                    Text("${start.ifBlank { "开始时间" }} 至 ${end.ifBlank { "结束时间" }}",style=MaterialTheme.typography.bodySmall)
+                    timeError?.let {Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
+                    if(timeError==null && from!=null && from>currentTime()) Text("到开始时间后员工才能查看。")
+                    if(contact && ("phone" in fields || "name" in fields)) Text("长期权限在限时授权结束后仍有效。")
                     TextButton(onClick={fields=emptySet()},enabled=!busy){Text("清除限时授权")}
-                    TaskTimeCalendar(start,end,!busy,allowPast=true,endLabel="结束"){a,b->start=a;end=b}
+                    key(person) { TaskTimeCalendar(start,end,!busy,allowPast=true,endLabel="结束"){a,b->start=a;end=b} }
                 }
             }
         }

@@ -32,7 +32,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 
 /** Independent fixed-palette entrance. No account data, no playback outside it. */
-@Composable fun InkLogin(state: AppState,onLogin: (String,String,String)->Unit,onDevelopmentEntry: ()->Unit) {
+@Composable fun InkLogin(state: AppState,onLogin: (String,String,String)->Unit) {
     val context=LocalContext.current
     val reduced=remember {Settings.Global.getFloat(context.contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f}
     var backgroundReady by remember {mutableStateOf(reduced)}
@@ -44,7 +44,7 @@ import kotlinx.coroutines.delay
     LaunchedEffect(Unit) {delay(5000);if(!backgroundReady) {backgroundReady=true;showForm=true}}
     Box(Modifier.fillMaxSize().background(ConsoleTokens.Paper).safeDrawingPadding()) {
         InkAutoplayFilm(Modifier.fillMaxSize(),onReady={backgroundReady=true},onFailure={showForm=true})
-        LoginScreen(state,onLogin,onDevelopmentEntry,showBackground=false,revealed=showForm,revealDuration=if(reduced)0 else 1600)
+        LoginScreen(state,onLogin,showBackground=false,revealed=showForm,revealDuration=if(reduced)0 else 1600)
     }
 }
 

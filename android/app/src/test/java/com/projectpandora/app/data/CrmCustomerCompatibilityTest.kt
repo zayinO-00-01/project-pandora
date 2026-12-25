@@ -32,4 +32,22 @@ class CrmCustomerCompatibilityTest {
   assertEquals("林悦",row.name);assertEquals("女",row.gender);assertEquals("****",row.phone);assertEquals("****",row.companyName)
   assertEquals("",row.contactName.takeIf {"name" in row.allowedFields})
  }
+
+ @Test fun grantCheckRequiresMatchingEmployeeFieldsAndTime() {
+  val start="2026-12-25T09:00"; val end="2026-12-25T18:00"
+  val access=CustomerAccess(listOf(2,5),emptyList(),listOf(FieldGrant(2,setOf("phone"),start+":00",end+":00")))
+  assertTrue(access.matchesGrant(2,true,false,setOf("phone"),start,end))
+  assertFalse(access.matchesGrant(5,true,false,setOf("phone"),start,end))
+  assertFalse(access.matchesGrant(2,true,false,setOf("email"),start,end))
+  assertFalse(access.matchesGrant(2,true,false,setOf("phone"),start,"2026-12-25T19:00"))
+  assertFalse(access.matchesGrant(2,true,true,setOf("phone"),start,end))
+  assertTrue(access.matchesGrant(5,true,false,emptySet(),"",""))
+ }
+ @Test fun employeeOnlySeesExplicitlyGrantedFields() {
+  val c=CrmCustomer(14,"COMPANY","云桥","林女士","13800000000",false,email="office@example.com",allowedFields=setOf("gender","contactName","phone"))
+  val actual=c.forDisplay("STAFF")
+  assertEquals("林女士",actual.contactName);assertEquals(c.phone,actual.phone);assertEquals("****",actual.email)
+  val revoked=c.copy(allowedFields=setOf("gender")).forDisplay("STAFF")
+  assertEquals("****",revoked.contactName);assertEquals("****",revoked.phone)
+ }
 }

@@ -77,17 +77,6 @@ class PandoraViewModel(app: Application): AndroidViewModel(app) {
         check(!state.value.developmentPreview) {"开发预览不提交数据，请退出预览并登录真实账号。"}
         return ApiClient(session.server)
     }
-    fun enterDevelopment() {
-        if(!BuildConfig.DEBUG || state.value.busyLogin || state.value.session!=null)return
-        generation++;refreshJob?.cancel();organizationJob?.cancel();dispatchJob?.cancel();reviewsJob?.cancel()
-        // This local identity is never stored as a login or sent to any server.
-        val preview=Session("本地开发预览","",-1,"STAFF","开发预览","developer")
-        mutable.value=AppState(session=preview,server=state.value.server,username=state.value.username,
-            developmentPreview=true,localPriorities=priorityStore.read(preview),labels=PreviewWorkspace.labels,tasks=PreviewWorkspace.tasks(),logsLoaded=true,
-            panels=PanelMap(companyImportant=CompanyPriorityExamples.items),integrityDate=today().toString(),
-            logs=listOf(WorkLog(-201,-1,today().minusDays(2).toString(),"病假：连续三天未到岗。\n恢复后跟进工作安排。","submitted",java.time.Instant.now().toString(),java.time.Instant.now().toString(),today().toString())),
-            notice="开发预览：可查看页面及编辑布局，真实数据和保存需登录。")
-    }
     private fun persistWorkspace() {
         state.value.session?.let {priorityStore.saveWorkspace(it,WorkspaceDraft(state.value.personal,state.value.companyNoteDrafts))}
     }
