@@ -1,5 +1,7 @@
 # 正式规格
 
+0.10.67 新增：[人员离职](user-admin/spec.md) · [积分商城](points-mall/spec.md) · [CI](ci-pipeline/spec.md) · [范围和证据](../../docs/验收-0.10.67.md)。下文保留一期核对基线。
+
 2026-12-16 已归档[任务完成审核与超时处理](../changes/archive/2026-12-16-task-completion-review/tasks.md)，[任务规格](task-dispatch/spec.md)按 12 月 15 日联调更新。其他一期规则以以下基线为起点。未归档的[二期工作区](../changes/phase2-crm/proposal.md)包含 Web 业务模块准入、通讯录与 Android 交互增量；验收时结合[当前验证范围](../changes/phase2-crm/verification.md)阅读。
 
 一期规格以 `main` 的 `2fa2104`（2026-11-27，Android `0.10.25` / `88`）为核对基线。规格描述这版源码中的行为，不代表已重新跑测试、验收真机或核实服务器部署版本。

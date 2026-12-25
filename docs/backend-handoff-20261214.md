@@ -55,7 +55,7 @@ java -jar .\pandora-api.jar --server.address=127.0.0.1 --server.port=18429
 | 3 | 演出年卡 | 同上，匹配「年卡」。当前不按订单有效期或剩余次数判断。 |
 | 4 | 权益记录 | GET /crm/services，进入服务列表和详情，支持筛选、登记和跟进。 |
 | 5 | 服务跟进 | GET /business 的 service 类记录，POST /business/{id}/confirm 携带 baseRevision。确认不会自动完成 CRM 服务。 |
-| 6 | 积分商城 | 交接时仅存本机；12 月 16 日起接入[服务端账户和订单](../openspec/changes/points-mall/design.md)。 |
+| 6 | 积分商城 | 交接时仅存本机；12 月 16 日起接入[服务端账户和订单](../openspec/changes/archive/2026-12-24-points-mall/design.md)。 |
 | 7 | 演出活动 | GET /crm/services，按 SHOW 筛选。 |
 | 8 | 企业参访 | 同一服务列表，按 VISIT 筛选。 |
 | 9 | 沙龙活动 | 同一服务列表，按 SALON 筛选。 |
@@ -74,5 +74,5 @@ java -jar .\pandora-api.jar --server.address=127.0.0.1 --server.port=18429
 
 1. 将会员和年卡改为按客户 ID、权益类型、有效期、剩余次数及退款状态查询。提供有效、过期、用尽、退款四组样例，避免依赖名称关键词。
 2. 统一待办计数与目标列表的权限和筛选条件。给出旧业务记录到 CRM 服务的 ID 对照、去重和迁移方案，保留确认与完成两个动作的区别。
-3. 积分商城保留独立入口。0.10.60 已接通余额、流水、库存和兑换订单，重复提交见[验收记录](../openspec/changes/points-mall/tasks.md)。
+3. 积分商城保留独立入口。0.10.60 已接通余额、流水、库存和兑换订单，重复提交见[验收记录](../openspec/changes/archive/2026-12-24-points-mall/tasks.md)。
 4. 联调交付附请求与脱敏响应、角色权限表、空数据和失败用例。新增分页或筛选时保证旧客户端仍可取到正确的近期五条。
