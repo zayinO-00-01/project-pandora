@@ -37,7 +37,7 @@
 ## 3. 看板和本周五周报
 
 - [ ] 用课程飞书模板建项目管理表：https://www.feishu.cn/base/JUGHbxfnDaj32nsfZMrcw71onOg  
-      每张卡片要有：Sprint、OpenSpec change（现在是 `sprint-0-baseline`）、task 编号、负责人、状态。任务从 `openspec/changes/sprint-0-baseline/tasks.md` 里未勾选项来，不要另编一套。
+      每张卡片要有：Sprint、OpenSpec change（现在是 `sprint-0-baseline`）、task 编号、负责人、状态。任务从 `openspec/changes/archive/2026-12-24-sprint-0-baseline/tasks.md` 里未勾选项来，不要另编一套。
 - [ ] 本周五周报：已完成、下一步、问题。仓库文件 `docs/周报/2026-09-18-第1周.md`，内容与飞书周报一致。模板见 `docs/周报/模板.md`。
 
 ## 4. 你不用做的

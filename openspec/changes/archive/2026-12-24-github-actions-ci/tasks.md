@@ -18,5 +18,9 @@
 
 ## 4. 验收
 
-- [ ] 4.1 通过 PR 或 workflow 手动验证：Checks 中后端 job 成功；无 Android 必过打包 job（需 push/PR 后在 GitHub Actions 确认）
-- [ ] 4.2 勾选本 tasks 完成项，并在 PR 描述关联 change `github-actions-ci`（开 PR 时写明 change 名）
+- [x] 4.1 通过 PR 或 workflow 手动验证：Checks 中后端 job 成功；无 Android 必过打包 job（需 push/PR 后在 GitHub Actions 确认）
+- [x] 4.2 勾选本 tasks 完成项，并在 PR 描述关联 change `github-actions-ci`（开 PR 时写明 change 名）
+
+## 运行证据
+
+[PR #63 的 Actions 运行](https://github.com/zayinO-00-01/project-pandora/actions/runs/51651426987) 对提交 `8a0771f` 运行了 Backend (Maven)、Web (Vite)、Repository content，三项均成功，没有 Android 打包任务。部署与 Android 构建另行执行。本次归档 PR 关联 `github-actions-ci`。

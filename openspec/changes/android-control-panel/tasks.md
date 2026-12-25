@@ -21,3 +21,8 @@
 - [x] 6.1 Replace scroll navigation with muted background autoplay; pause in background and retain the final frame after one play.
 - [x] 6.2 Initially display artwork only; fade the existing login form in after 2.5 seconds, with immediate static-login fallback for reduced motion or video failure.
 - [x] 6.3 Build/test APK and verify initial-only-video, automatic reveal and working login entry in browser and native UI.
+
+
+## 0.10.67 验收补充
+
+MuMu Android 12：登录隔离服务，修改标签颜色，重启后回读一致。实体机声音及振动待人工确认。见 [运行证据](../../../docs/验收-0.10.67.md)。

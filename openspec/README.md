@@ -2,13 +2,17 @@
 
 本目录采用 [OpenSpec](https://openspec.dev/) 规范驱动开发约定。
 
-## 2026-12-18 进度与验收
+## 0.10.67 进度与验收
+
+[本次实际测试](../docs/验收-0.10.67.md) · [离职场景](changes/archive/2026-12-24-employee-departure/specs/user-admin/spec.md) · [任务和证据](changes/archive/2026-12-24-employee-departure/tasks.md) · [现行人员规格](specs/user-admin/spec.md)。[CI](specs/ci-pipeline/spec.md) 已用 #63 核对。[Sprint 0](changes/archive/2026-12-24-sprint-0-baseline/tasks.md) 仅作历史归档，5 项未勾选，不重新应用旧版三角色规则。
+
+仍在验证的五项：Android 反馈、个人事项、工作台、月历、二期 CRM。旧日志增量不是现行口径：只允许今天、昨天、前天新建，每天一篇，创建起 24 小时内可编辑，见 [日志规格](specs/log-demo/spec.md)。
 
 | 变更 | 记录 | 状态 |
 |---|---|---|
-| 二期 CRM | [需求场景](changes/phase2-crm/specs/company-business-entry/spec.md) · [任务](changes/phase2-crm/tasks.md) · [验收](changes/phase2-crm/verification.md) | 0.10.61 已接入我的业务、会员权益、待办与交接，待真机验收 |
+| 二期 CRM | [需求场景](changes/phase2-crm/specs/company-business-entry/spec.md) · [任务](changes/phase2-crm/tasks.md) · [验收](changes/phase2-crm/verification.md) | 0.10.67 已核对会员管理、服务跟进与日历切换，部分真机和线上场景待验 |
 | 公司月历 | [性能对照](changes/calendar-on-demand/verification.md) · [任务](changes/calendar-on-demand/tasks.md) | 等待同一手机对比和手势验收 |
-| 积分商城 | [P1 提案](changes/points-mall/proposal.md) · [任务](changes/points-mall/tasks.md) | 已接入服务端；支付与发货为模拟 |
+| 积分商城 | [P1 提案](changes/archive/2026-12-24-points-mall/proposal.md) · [任务](changes/archive/2026-12-24-points-mall/tasks.md) | 已接入服务端；支付与发货为模拟 |
 
 答辩可用「创始人完成自己创建的任务」展示一次完整变更：[问题](changes/archive/2026-12-16-task-completion-review/proposal.md) → [设计](changes/archive/2026-12-16-task-completion-review/design.md) → [场景](changes/archive/2026-12-16-task-completion-review/specs/task-dispatch/spec.md) → [任务和测试](changes/archive/2026-12-16-task-completion-review/tasks.md) → [正式规格](specs/task-dispatch/spec.md)。这是根据已有实现和报告补记的变更，不代表此前每一步都有事前记录。
 

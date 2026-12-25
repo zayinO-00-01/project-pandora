@@ -75,3 +75,8 @@ White-panel follow-up: unify light-theme black outlines for cards, surfaces, cal
 - [x] 14.4 Use createdAt-based 24-hour log edits including range drafts, immutable dates, and task-only calendar preserving direct year selection.
 - [x] 14.5 Final backend126 and Android72 tests, APK/JAR build and10 runtime HTTP groups pass; default H2 synchronous persistence checked through immediate process restart.
 - [ ] 14.6 Actual phone and browser manual checks, group review and subsequent unified GitHub/cloud publication.
+
+
+## 0.10.67 验收补充
+
+MuMu 已验补录、月历返回、通知、标签、拖动改期；Edge 已验离职。历史四天创建和仅当天编辑不再生效，不可直接覆盖正式 log-demo 规格。见 [运行证据](../../../docs/验收-0.10.67.md)。
