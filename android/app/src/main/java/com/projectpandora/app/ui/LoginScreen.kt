@@ -21,9 +21,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import com.projectpandora.app.R
 import com.projectpandora.app.AppState
-import com.projectpandora.app.BuildConfig
 
-@Composable fun LoginScreen(state: AppState, onLogin: (String,String,String)->Unit, onDevelopmentEntry: ()->Unit,showBackground: Boolean=true,revealed: Boolean=true,revealDuration: Int=0) {
+@Composable fun LoginScreen(state: AppState, onLogin: (String,String,String)->Unit,showBackground: Boolean=true,revealed: Boolean=true,revealDuration: Int=0) {
     val wordmark=painterResource(R.drawable.pandora_ink_wordmark)
     var server by rememberSaveable(state.server) {mutableStateOf(state.server)}
     var username by rememberSaveable(state.username) {mutableStateOf(state.username)}
@@ -58,7 +57,5 @@ import com.projectpandora.app.BuildConfig
     }
     }
     }
-    if(BuildConfig.DEBUG)ControlTextButton(onClick=onDevelopmentEntry,enabled=!state.busyLogin,
-        modifier=Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top=12.dp,end=16.dp)) {Text("开发直接进入")}
     }
 }

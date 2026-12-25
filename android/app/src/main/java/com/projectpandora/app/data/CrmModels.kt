@@ -43,7 +43,7 @@ internal data class CrmOrder(
 internal fun CrmCustomer.forDisplay(role: String): CrmCustomer {
     val fields=allowedFields.orEmpty()
     fun protected(value: String?,key: String)=if(role=="FOUNDER" || key in fields)value.orEmpty() else "****"
-    return copy(kind=kind.orEmpty(),name=if("gender" in fields)name.orEmpty() else protected(name,"name"),contactName=protected(contactName,"name"),
+    return copy(kind=kind.orEmpty(),name=if("gender" in fields)name.orEmpty() else protected(name,"name"),contactName=if("contactName" in fields)contactName.orEmpty() else protected(contactName,"name"),
         phone=if(phone.orEmpty().startsWith("****")) phone.orEmpty() else protected(phone,"phone"),companyName=protected(companyName,"companyName"),
         cooperation=cooperation.orEmpty().ifBlank {"POTENTIAL"},gender=gender.orEmpty().ifBlank {"未填写"},
         idNumber=protected(idNumber,"idNumber"),email=protected(email,"email"),jobTitle=protected(jobTitle,"jobTitle"),allowedFields=fields)
@@ -58,4 +58,12 @@ internal fun CrmOrder.matches(row:CrmService,user:Long):Boolean {
     val date=row.actualAt?.take(10) ?: return false
     return usable && (row.kind!="SHOW" || row.cardType==null || (row.cardType=="MUSIC")==(benefit=="音乐年卡")) && row.owner.id==user && row.status=="COMPLETED" &&
         row.kind in (eligibleKinds ?: listOf("SHOW")) && date>=startsOn.orEmpty() && date<expiresOn.orEmpty()
+}
+
+internal fun CustomerAccess.matchesGrant(userId:Long,visible:Boolean,contact:Boolean,fields:Set<String>,start:String,end:String):Boolean {
+    val grant=grants.firstOrNull { it.userId==userId }
+    if(!visible) return userId !in viewers && userId !in contacts && grant==null
+    if(userId !in viewers || (userId in contacts)!=contact) return false
+    if(fields.isEmpty()) return grant==null
+    return grant!=null && grant.fields==fields && grant.startsAt.take(16)==start.take(16) && grant.endsAt.take(16)==end.take(16)
 }

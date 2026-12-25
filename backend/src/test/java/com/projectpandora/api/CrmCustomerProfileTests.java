@@ -92,4 +92,30 @@ class CrmCustomerProfileTests {
         call(founder, "PUT", viewer, null, 204);
         assertThat(call(staff, "GET", path, null, 200).path("customer").path("email").asText("")).isEmpty();
     }
+
+    @Test void mobileAccessGrantsOnlyChosenPersonalFieldsAndRevokesThem() throws Exception {
+        var founder = user("mobile-founder", Role.FOUNDER);
+        var staff = user("mobile-staff", Role.STAFF);
+        var input = Map.of("kind", "PERSON", "name", "余秋", "phone", "18000000126", "email", "contact@example.com", "jobTitle", "经理");
+        var path = "/customers/" + call(founder, "POST", "/customers", input, 201).path("id").asLong();
+        var access = path + "/access/" + staff.getId();
+        var now = LocalDateTime.now(ZoneId.of("Asia/Shanghai")).withNano(0).withSecond(0);
+        var grant = new HashMap<String, Object>(Map.of("visible", true, "fullContact", false, "fields", List.of("phone", "jobTitle"),
+            "startsAt", now.minusHours(1).toString(), "endsAt", now.plusHours(1).toString()));
+        call(founder, "PUT", access, grant, 200);
+        assertThat(call(founder, "GET", path + "/grants", null, 200).at("/0/userId").asLong()).isEqualTo(staff.getId());
+        var visible = call(staff, "GET", path, null, 200).path("customer");
+        assertThat(visible.path("phone").asText()).isEqualTo(input.get("phone"));
+        assertThat(visible.path("jobTitle").asText()).isEqualTo(input.get("jobTitle"));
+        assertThat(visible.path("email").asText()).isEmpty();
+        grant.put("fields", List.of());
+        call(founder, "PUT", access, grant, 200);
+        assertThat(call(staff, "GET", path, null, 200).at("/customer/phone").asText()).isEqualTo("****0126");
+        grant.put("fullContact", true);
+        call(founder, "PUT", access, grant, 200);
+        assertThat(call(staff, "GET", path, null, 200).at("/customer/phone").asText()).isEqualTo(input.get("phone"));
+        grant.put("visible", false);
+        call(founder, "PUT", access, grant, 200);
+        call(staff, "GET", path, null, 404);
+    }
 }

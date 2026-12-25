@@ -9,6 +9,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
@@ -88,6 +91,7 @@ internal fun CompanyBusinessScreen(
     var tiers by remember {mutableStateOf<Map<Long,RosterEntry>>(emptyMap())}
     var customer by remember(route) { mutableStateOf<CrmCustomerDetail?>(null) }
     var service by remember(route) { mutableStateOf<CrmServiceDetail?>(null) }
+    var grantNotice by remember(route) { mutableStateOf<String?>(null) }
     var access by remember(route) { mutableStateOf<CustomerAccess?>(null) }
     var gaps by remember { mutableStateOf(emptyList<Long>()) }
     var onlyGaps by rememberSaveable { mutableStateOf(false) }
@@ -101,6 +105,23 @@ internal fun CompanyBusinessScreen(
     DisposableEffect(Unit) {
         updateRefresh { if (!busy) revision++ }
         onDispose { updateRefresh(null) }
+    }
+
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle,route,session) {
+        var paused=false
+        val observer=LifecycleEventObserver { _, event ->
+            if(event==Lifecycle.Event.ON_PAUSE) paused=true
+            if(event==Lifecycle.Event.ON_RESUME && paused) {
+                paused=false
+                if(!busy && action==null && route.startsWith("customer/") && session.role!="FOUNDER") {
+                    customer=null
+                    revision++
+                }
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
 
     fun open(kind: String, id: Long) {
@@ -147,15 +168,16 @@ internal fun CompanyBusinessScreen(
             when {
                 route.startsWith("customer/") -> {
                     val id = route.substringAfter('/').toLong()
+                    val fresh=withContext(Dispatchers.IO){api.crmCustomer(session,id)}
+                    customer=fresh
                     val result = withContext(Dispatchers.IO) {
-                        Triple(api.crmCustomer(session, id), api.crmOrders(session, id), api.crmMembers(session))
+                        Pair(api.crmOrders(session, id), api.crmMembers(session))
                     }
                     if(session.role=="FOUNDER") access=withContext(Dispatchers.IO){api.customerAccess(session,id)}
                     customers=withContext(Dispatchers.IO){api.crmCustomers(session)}
                     tiers=withContext(Dispatchers.IO){api.roster(session).associateBy{it.id}}
-                    customer = result.first
-                    orders = result.second
-                    members = result.third
+                    orders = result.first
+                    members = result.second
                 }
                 route.startsWith("service/") -> {
                     val id = route.substringAfter('/').toLong()
@@ -224,6 +246,7 @@ internal fun CompanyBusinessScreen(
             },modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
             if(route=="list" && tab==1) RegisterService(!loading && customers.any {it.canRegisterService}) {form(CrmAction.SERVICE)}
             if(route=="list" && tab==0 && session.role=="FOUNDER") TextButton(onClick={form(CrmAction.CUSTOMER)},enabled=!loading){Text("新建客户 ＋")}
+            if(route.startsWith("customer/") && session.role!="FOUNDER") TextButton(onClick={revision++},enabled=!loading && !busy){Text("刷新授权")}
             if(route.startsWith("customer/") && customer?.customer?.editable==true)TextButton(onClick={form(CrmAction.CUSTOMER)},enabled=!loading){Text("编辑档案")}
         }
         if(action==null) actionError?.let { Text(it,color=MaterialTheme.colorScheme.error) }
@@ -364,7 +387,10 @@ internal fun CompanyBusinessScreen(
                                         Text(row.companyName.ifBlank {customerKind(row.kind)},color=MaterialTheme.colorScheme.secondary)
                                     }
                                 }
-                                row.grantEndsAt?.let {Text("授权至 "+crmTime(it),style=MaterialTheme.typography.labelSmall)}
+                                row.grantEndsAt?.let {Text("限时资料可查看至 "+crmTime(it),style=MaterialTheme.typography.labelSmall)}
+                                if(!row.editable && row.grantEndsAt==null && "phone" !in row.allowedFields) {
+                                    Text("当前仅可查看基础资料，完整电话需另行授权。",style=MaterialTheme.typography.bodySmall)
+                                }
                                 Text("基本资料",style=MaterialTheme.typography.titleMedium)
                                 if(!corp) {
                                     ArchiveField("性别",row.gender)
@@ -387,7 +413,8 @@ internal fun CompanyBusinessScreen(
                                     val address=defaultMallAddress(session,row.id)
                                     ArchiveField("收货地址",address ?: "查看收货地址 ›",
                                         Modifier.clickable {shipping=true}.padding(vertical=8.dp))
-                                    FilledTonalButton(onClick={form(CrmAction.GRANT)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
+                                    grantNotice?.let {Text(it,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)}
+                                    FilledTonalButton(enabled=!loading && access!=null && error==null,onClick={grantNotice=null;form(CrmAction.GRANT)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
                                         Icon(Icons.Outlined.Lock,null,Modifier.size(18.dp))
                                         Spacer(Modifier.width(8.dp))
                                         Text("信息授权管理")
@@ -513,8 +540,20 @@ internal fun CompanyBusinessScreen(
     val dismiss = { if (!busy) action = null }
     val row = service?.service
     when (action) {
-        CrmAction.GRANT -> customer?.let {detail-> access?.let {permission-> CrmGrantForm(members.filter{it.id!=session.userId},permission,busy,actionError,dismiss) {user,visible,fullContact,fields,start,end->
-            save({api.grantCrmCustomer(session,detail.customer.id,user,visible,fullContact,fields,start,end)}) }
+        CrmAction.GRANT -> customer?.let {detail-> access?.let {permission-> CrmGrantForm(detail.customer,members.filter{it.id!=session.userId},permission,busy,actionError,dismiss) {user,visible,fullContact,fields,start,end->
+            val customerId=detail.customer.id
+            val employee=members.first {it.id==user}.name
+            save({
+                api.grantCrmCustomer(session,customerId,user,visible,fullContact,fields,start,end)
+                val saved=api.customerAccess(session,customerId)
+                check(saved.matchesGrant(user,visible,fullContact,fields,start,end)) {"授权状态与选择不一致，请刷新档案后核对。"}
+                saved
+            }) { saved ->
+                access=saved
+                val range=if(!visible) "已收回权限" else listOfNotNull("档案可见",if(fullContact) "完整联系方式" else null,
+                    if(fields.isNotEmpty()) "${fields.size} 项限时资料" else null).joinToString("、")
+                grantNotice="$employee：$range"
+            } }
         }}
         CrmAction.CUSTOMER -> CrmCustomerForm(customer?.customer, customers,busy, actionError, dismiss) { input ->
             val customerId = customer?.customer?.id
